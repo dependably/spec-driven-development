@@ -247,7 +247,8 @@ spec-repo is `specs/SPEC-<iid>.md`.
 ## 9. Deployment: team instance + optional personal mirrors
 
 The RAG is delivered as a **Docker Compose bundle**, not a bare-metal
-install. One `docker compose up` gives the admin:
+install (reference implementation: `deploy/` in this repo). One
+`docker compose up` gives the admin:
 
 - **Qdrant** — vector store
 - **Neo4j** — graph store for spec edges

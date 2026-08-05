@@ -22,10 +22,10 @@ existing index.
 
 ## First-time setup
 
-1. Stand up the compose bundle (Qdrant, Neo4j, ingest job, query API;
-   Ollama if local embeddings): `docker compose up -d` in the deployment
-   directory. If no compose bundle exists in this repo yet, scaffold one
-   per METHODOLOGY.md §9 and walk the admin through the secrets.
+1. Stand up the compose bundle in `deploy/` (Qdrant, Neo4j, ingest job,
+   query API; Ollama via `--profile ollama` for local embeddings) —
+   follow `deploy/README.md`, including the secrets setup. The ingest job
+   is `docker compose run --rm ingest`; `FULL_REBUILD=true` wipes first.
 2. Run the ingest job: clone spec-repo with the read credential, then for
    every `specs/*.md` — parse frontmatter (id, type, status, edges), chunk
    and embed the body into Qdrant, write the node and its edges into

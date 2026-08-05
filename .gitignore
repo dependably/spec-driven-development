@@ -1,0 +1,8 @@
+# spec working state in source repos (methodology convention)
+.sdd/
+
+# deployment secrets and local config
+deploy/.env
+deploy/secrets/
+
+__pycache__/
