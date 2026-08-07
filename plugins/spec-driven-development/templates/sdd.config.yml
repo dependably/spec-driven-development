@@ -1,0 +1,39 @@
+# Spec-driven development config. Commit this at the root of every source
+# repo that uses the sdd-* skills. The skills read it first and stop with a
+# clear message if it is missing — they never guess endpoints.
+#
+# `sdd-init` writes and verifies this file. Hand-editing is fine; re-run
+# `sdd-init` afterwards to check the result actually works.
+#
+# No credentials live here — this file is committed. The RAG bearer token lives
+# in the MCP server registration; forge credentials are the forge MCP's problem.
+
+rag:
+  # Where the query API is. Team instance by default; a personal mirror is a
+  # localhost override.
+  endpoint: http://localhost:8080/mcp
+
+  # Name of the registered MCP server pointing at that endpoint. Recorded so
+  # skills can verify the registration exists AND agrees with `endpoint` —
+  # otherwise the two are independent copies of the same fact, and a repo can
+  # query the team instance while believing it is on a mirror.
+  mcp_server: spec-rag
+
+  # How often the ingest-scheduler re-indexes, mirroring INGEST_INTERVAL_SECONDS
+  # in the deployment's .env. The index is eventually consistent with spec-repo;
+  # this is what lets sdd-housekeeping tell normal lag from a stalled refresher.
+  poll_interval_seconds: 3600
+
+scm:
+  # gitlab | github. GitLab is the tested path: skills use this to pick
+  # terminology (MR vs PR, iid vs number) and which forge MCP to look for.
+  # Any other value and a skill will say the path is untested rather than
+  # quietly behave as if it were GitLab.
+  type: gitlab
+
+  # Path of THIS source repo on the forge.
+  project: group/project
+
+spec_repo:
+  # Where finalised specs are committed and what the RAG indexes.
+  url: https://forge.example.com/group/spec-repo.git

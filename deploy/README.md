@@ -26,7 +26,7 @@ docker compose run --rm ingest               # clone, embed, index, verify
 
 Ingest prints a verification report (file count == vector count == graph
 count, plus a smoke retrieval) and exits non-zero if anything is off — a
-partial index that reports success is exactly the drift housekeeping
+partial index that reports success is exactly the drift `sdd-housekeeping`
 exists to catch. When it passes, hand developers:
 
 - the query endpoint: `http://<host>:8080/mcp`
@@ -43,16 +43,37 @@ and set `rag.endpoint` in each source repo's `sdd.config.yml`.
 
 ## Re-ingest (new specs landed in spec-repo)
 
+`docker compose up -d` starts an **ingest-scheduler** that does this for you:
+one poll per hour, at a random minute inside the hour.
+
 ```bash
-docker compose run --rm ingest
+docker compose logs -f ingest-scheduler     # what it's doing and when it runs next
+docker compose run --rm ingest              # index a push right now, don't wait
 ```
 
-Every run is a full re-ingest — the corpus is small and low-churn by
-design, so there's no incremental bookkeeping to drift.
+A poll is nearly free when nothing changed: ingest asks the remote for its HEAD
+with a single `git ls-remote` and exits without cloning or embedding if the
+index is already at that revision. Only a moved revision costs a re-embed.
 
-## Full rebuild (rag-init escalation)
+| variable | default | purpose |
+|---|---|---|
+| `INGEST_SCHEDULE_ENABLED` | `true` | `false` parks the container without removing it |
+| `INGEST_INTERVAL_SECONDS` | `3600` | one poll per window |
+| `INGEST_JITTER_SECONDS` | `3600` | random offset inside the window; clamped to the interval, so there is still exactly one poll per window. `0` = poll on the boundary |
+| `INGEST_RUN_ON_START` | `false` | poll once at container start instead of waiting |
 
-For embedding-model changes, schema changes, or a housekeeping finding
+The jitter exists so that several personal mirrors pointed at the same forge
+don't all fetch on the minute.
+
+Every run is a full re-ingest of both stores — the corpus is small and low-churn
+by design, so there's no incremental bookkeeping to drift. A Neo4j-held advisory
+lock keeps a scheduled poll and a manual run from rebuilding on top of each
+other; the second one logs `Another ingest is in progress` and exits. The lock
+goes stale after 30 minutes so a killed container can't wedge the schedule.
+
+## Full rebuild (sdd-rag-init escalation)
+
+For embedding-model changes, schema changes, or an `sdd-housekeeping` finding
 that incremental trust is gone:
 
 ```bash
@@ -73,15 +94,15 @@ docker compose run --rm ingest                # re-run whenever you want to catc
 ```
 
 Point your local `sdd.config.yml` at `http://localhost:8080/mcp`. A mirror
-is a read cache: never a write-back target, never audited by housekeeping.
+is a read cache: never a write-back target, never audited by `sdd-housekeeping`.
 
 ## MCP tools exposed
 
 | tool | purpose |
 |---|---|
-| `search_specs(query, limit, type, status)` | vector retrieval over spec bodies |
+| `search_specs(query, limit, kind, status, component, include_retired)` | vector retrieval; excludes superseded/withdrawn by default |
 | `get_spec(spec_id)` | full spec + in/out edges |
-| `traverse(spec_id, edge_types, depth)` | GraphRAG walk (SUPERSEDES, DEPENDS_ON, REFERENCES, CONFLICTS_WITH) |
-| `index_status()` | revision/model/counts — housekeeping's audit surface |
+| `traverse(spec_id, edge_types, depth)` | GraphRAG walk (SUPERSEDES, DEPENDS_ON, REFERENCES, CONFLICTS_WITH, IMPLEMENTS, AMENDS) |
+| `index_status()` | revision/model/counts — `sdd-housekeeping`'s audit surface |
 
 Plus `GET /health` for liveness.

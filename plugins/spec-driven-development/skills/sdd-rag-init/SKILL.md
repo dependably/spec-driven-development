@@ -1,9 +1,9 @@
 ---
-name: rag-init
+name: sdd-rag-init
 description: Bootstrap or fully rebuild the RAG + GraphRAG index from spec-repo — first-time setup of the Docker Compose stack, embedding-model changes, or drift severe enough that incremental repair isn't trustworthy. Deliberate operator action, never a scheduled job.
 ---
 
-# rag-init
+# sdd-rag-init
 
 You stand up (or wipe and rebuild) an index from spec-repo. This is a
 deliberate, operator-triggered action — confirm before destroying an
@@ -22,10 +22,13 @@ existing index.
 
 ## First-time setup
 
-1. Stand up the compose bundle in `deploy/` (Qdrant, Neo4j, ingest job,
-   query API; Ollama via `--profile ollama` for local embeddings) —
-   follow `deploy/README.md`, including the secrets setup. The ingest job
-   is `docker compose run --rm ingest`; `FULL_REBUILD=true` wipes first.
+1. Stand up the compose bundle: `deploy/` in the spec-driven-development
+   repo (Qdrant, Neo4j, ingest job, query API; Ollama via
+   `--profile ollama` for local embeddings). If the operator doesn't have
+   that repo checked out, have them clone it — the plugin ships the skills,
+   not the stack. Follow its `deploy/README.md`, including the secrets
+   setup. The ingest job is `docker compose run --rm ingest`;
+   `FULL_REBUILD=true` wipes first.
 2. Run the ingest job: clone spec-repo with the read credential, then for
    every `specs/*.md` — parse frontmatter (id, type, status, edges), chunk
    and embed the body into Qdrant, write the node and its edges into
@@ -34,13 +37,14 @@ existing index.
    graph node count; every edge resolves; a smoke retrieval query returns
    a known spec. Report the numbers — "ingest exited 0" is not
    verification.
-4. Hand the admin the query endpoint URL to put in teams'
-   `sdd.config.yml`.
+4. Hand the admin the query endpoint URL and bearer token, to register as
+   an MCP server and to put in each source repo's `sdd.config.yml`
+   (template: `${CLAUDE_PLUGIN_ROOT}/templates/sdd.config.yml`).
 
 ## Full rebuild
 
 1. Confirm with the operator, naming what triggers a rebuild: embedding
-   model change, schema change, or a `housekeeping` finding that
+   model change, schema change, or an `sdd-housekeeping` finding that
    incremental repair can't be trusted (e.g. mixed embedding models).
 2. Wipe both stores (Qdrant collection, Neo4j database) — not the compose
    volumes wholesale unless corrupted.
@@ -49,12 +53,12 @@ existing index.
 ## Don'ts
 
 - Don't run automatically or on a schedule — incremental drift checking is
-  `housekeeping`'s job; you are the escalation, not the habit.
+  `sdd-housekeeping`'s job; you are the escalation, not the habit.
 - Don't touch source repos or GitLab.
 - Don't index anything but spec-repo — source is excluded from the corpus
   by design.
 - Don't rebuild a personal mirror to fix a team-index finding, or vice
   versa — the tiers are independent.
 - Don't proceed past a failed verification count — a partially-ingested
-  index that reports success is exactly the drift `housekeeping` exists to
+  index that reports success is exactly the drift `sdd-housekeeping` exists to
   catch.

@@ -8,6 +8,6 @@ COPY ingest/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY common/ common/
-COPY ingest/ingest.py .
+COPY ingest/ingest.py ingest/schedule.py ./
 
 CMD ["python", "ingest.py"]

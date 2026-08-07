@@ -1,0 +1,19 @@
+# Overlay for ingesting a spec repo from a local checkout instead of a remote.
+#
+# For working on the spec format itself, or on a personal mirror where you want
+# the index to reflect uncommitted-to-remote work. Ingest still runs `git clone`,
+# so it sees committed revisions only — an edit you haven't committed will not
+# appear, which is the same rule the team instance follows.
+#
+#   SPEC_REPO_PATH=../../dependably-community.spec \
+#   SPEC_REPO_URL=/spec-repo \
+#     docker compose -f docker-compose.yml -f compose.local-spec.yml \
+#       run --rm ingest
+#
+# Never use this for the team instance: its corpus must come from the remote
+# that everyone pushes to, not from one machine's disk.
+
+services:
+  ingest:
+    volumes:
+      - ${SPEC_REPO_PATH:?set SPEC_REPO_PATH to a local spec-repo checkout}:/spec-repo:ro

@@ -1,0 +1,15 @@
+{
+  "name": "spec-driven-development",
+  "version": "0.3.0",
+  "author": {
+    "name": "Michael Hiland"
+  },
+  "description": "Spec-driven development on RAG: seven sdd-* skills that keep engineering specs authoritative, versioned, and machine-retrievable in a dedicated spec repo, indexed by RAG + GraphRAG, with GitLab as the system of record for work items and merge requests. See METHODOLOGY.md for the model the skills enforce.",
+  "keywords": [
+    "spec-driven-development",
+    "rag",
+    "graphrag",
+    "gitlab",
+    "specs"
+  ]
+}

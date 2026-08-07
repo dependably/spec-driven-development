@@ -25,7 +25,8 @@ from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from common.embeddings import get_embedder
 
 COLLECTION = "specs"
-EDGE_RELS = {"SUPERSEDES", "DEPENDS_ON", "REFERENCES", "CONFLICTS_WITH"}
+EDGE_RELS = {"SUPERSEDES", "DEPENDS_ON", "REFERENCES", "CONFLICTS_WITH",
+             "IMPLEMENTS", "AMENDS"}
 
 
 def _read_secret(env_name: str) -> str | None:
@@ -67,38 +68,96 @@ def _spec_record(node) -> dict:
     return d
 
 
+RETIRED = ("superseded", "withdrawn")
+
+
 @mcp.tool
 def search_specs(
     query: str,
     limit: int = 5,
-    type: str | None = None,
+    kind: str | None = None,
     status: str | None = None,
+    component: str | None = None,
+    provenance: str | None = None,
+    include_retired: bool = False,
+    min_score: float = 0.55,
 ) -> list[dict]:
     """Vector search over spec bodies. Returns best-matching chunks grouped by
-    spec, highest score first. Optional filters: type (bug|task|feature),
-    status (draft|in-review|final)."""
+    spec, highest score first. Optional filters: kind (adr|architecture|design|
+    work-item), status (draft|in-review|active|superseded|withdrawn), component
+    (a taxonomy.yml term), provenance (authored|reconstructed).
+
+    Every result carries `provenance`. "reconstructed" means the spec was built
+    retroactively from forge history and has not been human-confirmed — treat it
+    as evidence about the past, not as a settled decision.
+
+    Superseded and withdrawn specs are excluded by default. Similarity search
+    has no notion of "newer wins" — a retired spec competes with the one that
+    replaced it on wording alone — so recency is enforced here rather than left
+    to the ranker. Pass include_retired=true to see the history deliberately;
+    results then carry superseded_by.
+
+    **An empty list is a real answer**: it means the corpus is silent on this,
+    not that the query failed. Cosine similarity always ranks *something*, so
+    without a floor every question looks answered and a weak match is formatted
+    identically to a strong one.
+
+    **The floor is necessary but not sufficient, and callers must not treat it
+    as a coverage oracle.** Measured on this corpus with nomic-embed-text, over
+    five questions the specs answer and five they are silent on:
+
+        covered top-scores  0.608 0.680 0.696 0.804 0.837
+        silent  top-scores  0.538 0.553 0.565 0.616 0.659
+
+    The ranges *overlap* — the weakest real answer (0.608) scores below the
+    strongest false one (0.659), so no threshold separates them cleanly. The
+    default strips the obvious tail; it cannot decide coverage on its own.
+
+    Every hit carries its `score`. A top score below ~0.65 means "probably
+    silent, go and check" — read the spec before asserting it covers anything.
+    Anything that reports coverage from the mere presence of results is wrong."""
     conditions = []
-    if type:
-        conditions.append(FieldCondition(key="type", match=MatchValue(value=type)))
+    if kind:
+        conditions.append(FieldCondition(key="kind", match=MatchValue(value=kind)))
     if status:
         conditions.append(FieldCondition(key="status", match=MatchValue(value=status)))
+    if component:
+        conditions.append(
+            FieldCondition(key="components", match=MatchValue(value=component)))
+    if provenance:
+        conditions.append(
+            FieldCondition(key="provenance", match=MatchValue(value=provenance)))
+    exclude = None
+    if not include_retired and status not in RETIRED:
+        exclude = [FieldCondition(key="status", match=MatchValue(value=s)) for s in RETIRED]
     vec = _embed([query])[0]
     points = qdrant.query_points(
         COLLECTION,
         query=vec,
         limit=max(limit * 3, limit),  # over-fetch; chunks collapse per spec
-        query_filter=Filter(must=conditions) if conditions else None,
+        query_filter=Filter(must=conditions or None, must_not=exclude)
+        if (conditions or exclude) else None,
     ).points
 
     by_spec: dict[str, dict] = {}
     for p in points:
+        if p.score < min_score:
+            continue
         sid = p.payload["spec_id"]
         if sid not in by_spec:
             by_spec[sid] = {
                 "spec_id": sid,
                 "title": p.payload["title"],
-                "type": p.payload["type"],
+                "kind": p.payload["kind"],
                 "status": p.payload["status"],
+                "decided": p.payload.get("decided", ""),
+                # "reconstructed" = built retroactively from forge history by
+                # sdd-backfill and not yet human-confirmed. Callers must weigh it
+                # accordingly rather than treating it as a settled decision.
+                "provenance": p.payload.get("provenance", "authored"),
+                "components": p.payload.get("components", []),
+                # Non-empty only for a retired spec: what replaced it.
+                "superseded_by": p.payload.get("superseded_by", ""),
                 "score": p.score,
                 "snippet": p.payload["text"][:600],
             }
@@ -123,14 +182,21 @@ def get_spec(spec_id: str) -> dict:
     spec = dict(rec["s"])
     spec["edges_out"] = [e for e in rec["out"] if e["to"]]
     spec["edges_in"] = [e for e in rec["inc"] if e["from"]]
+    # Surfaced explicitly so a caller that fetched a retired spec by id cannot
+    # miss its replacement in the edge list.
+    spec["superseded_by"] = next(
+        (e["from"] for e in spec["edges_in"] if e["type"] == "SUPERSEDES"), "")
     return spec
 
 
 @mcp.tool
 def traverse(spec_id: str, edge_types: list[str] | None = None, depth: int = 1) -> dict:
     """Walk GraphRAG edges from a spec (both directions). edge_types subset of
-    SUPERSEDES, DEPENDS_ON, REFERENCES, CONFLICTS_WITH (default all);
-    depth 1-3. Returns the reachable subgraph."""
+    SUPERSEDES, DEPENDS_ON, REFERENCES, CONFLICTS_WITH, IMPLEMENTS, AMENDS
+    (default all); depth 1-3. Returns the reachable subgraph.
+
+    IMPLEMENTS and AMENDS run work-item -> standing spec: walking them from a
+    standing spec is how you find which tickets built it and which changed it."""
     rels = set(t.upper() for t in edge_types) if edge_types else EDGE_RELS
     bad = rels - EDGE_RELS
     if bad:

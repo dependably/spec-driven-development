@@ -7,6 +7,22 @@
 #
 # Secrets enter via ./secrets/ (gitignored) — never plaintext in this file.
 
+# Shared by the one-shot `ingest` job and the `ingest-scheduler` loop, so the
+# scheduled path can never drift from the manual one.
+x-ingest-env: &ingest-env
+  SPEC_REPO_URL: ${SPEC_REPO_URL:?set SPEC_REPO_URL in .env}
+  SPEC_REPO_USERNAME: ${SPEC_REPO_USERNAME:-oauth2}
+  SPEC_REPO_TOKEN_FILE: /run/secrets/spec_repo_token
+  QDRANT_URL: http://qdrant:6333
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USER: neo4j
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD}
+  EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-ollama}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:?set EMBEDDING_MODEL in .env}
+  OLLAMA_URL: http://ollama:11434
+  EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
+  EMBEDDINGS_API_KEY_FILE: /run/secrets/embeddings_api_key
+
 services:
   qdrant:
     image: qdrant/qdrant:v1.12.4
@@ -29,25 +45,42 @@ services:
     # After first start, pull the embedding model once:
     #   docker compose exec ollama ollama pull ${EMBEDDING_MODEL}
 
+  # One-shot job: `docker compose run --rm ingest`. Also what rag-init drives.
   ingest:
     build:
       context: .
       dockerfile: ingest/Dockerfile
     profiles: ["ingest"]          # never starts with `up`; run explicitly
     environment:
-      SPEC_REPO_URL: ${SPEC_REPO_URL:?set SPEC_REPO_URL in .env}
-      SPEC_REPO_USERNAME: ${SPEC_REPO_USERNAME:-oauth2}
-      SPEC_REPO_TOKEN_FILE: /run/secrets/spec_repo_token
-      QDRANT_URL: http://qdrant:6333
-      NEO4J_URI: bolt://neo4j:7687
-      NEO4J_USER: neo4j
-      NEO4J_PASSWORD: ${NEO4J_PASSWORD}
-      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-ollama}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:?set EMBEDDING_MODEL in .env}
-      OLLAMA_URL: http://ollama:11434
-      EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
-      EMBEDDINGS_API_KEY_FILE: /run/secrets/embeddings_api_key
+      <<: *ingest-env
       FULL_REBUILD: ${FULL_REBUILD:-false}
+    secrets:
+      - spec_repo_token
+      - embeddings_api_key
+    depends_on:
+      - qdrant
+      - neo4j
+
+  # Long-running poller: re-ingests on a schedule so pushes to spec-repo land in
+  # the index without anyone running a command. Starts with `up`.
+  #
+  # A poll is cheap when nothing changed — ingest checks the remote HEAD with a
+  # single `git ls-remote` and exits without embedding if the index is already
+  # at that revision. Jitter spreads instances across the window so several
+  # mirrors don't hit the forge on the same minute.
+  ingest-scheduler:
+    build:
+      context: .
+      dockerfile: ingest/Dockerfile
+    command: ["python", "schedule.py"]
+    restart: unless-stopped
+    environment:
+      <<: *ingest-env
+      FULL_REBUILD: "false"       # a scheduled run never force-rebuilds
+      INGEST_SCHEDULE_ENABLED: ${INGEST_SCHEDULE_ENABLED:-true}
+      INGEST_INTERVAL_SECONDS: ${INGEST_INTERVAL_SECONDS:-3600}
+      INGEST_JITTER_SECONDS: ${INGEST_JITTER_SECONDS:-3600}
+      INGEST_RUN_ON_START: ${INGEST_RUN_ON_START:-false}
     secrets:
       - spec_repo_token
       - embeddings_api_key

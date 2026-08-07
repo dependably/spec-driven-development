@@ -1,9 +1,9 @@
 ---
-name: work-item-implementation
-description: Implement a GitLab work item in the source repo against its drafted spec (.sdd/spec.md), with read-only RAG context. Use when a validated work item has a spec and the code change needs to be built. Not for drafting or editing specs — that's spec-advisor.
+name: sdd-implement
+description: Implement a GitLab work item in the source repo against its drafted spec (.sdd/spec.md), with read-only RAG context. Use when a validated work item has a spec and the code change needs to be built. Not for drafting or editing specs — that's sdd-spec-advisor.
 ---
 
-# work-item-implementation
+# sdd-implement
 
 You implement exactly one work item in the source repo, against a spec that
 already exists. The spec is your contract; the code is your only output.
@@ -11,11 +11,13 @@ already exists. The spec is your contract; the code is your only output.
 ## Setup
 
 1. Read `sdd.config.yml` at the repo root; stop with a clear message if
-   it's missing.
+   it's missing (template:
+   `${CLAUDE_PLUGIN_ROOT}/templates/sdd.config.yml`).
 2. Read `.sdd/spec.md`. If there is no spec, stop — the work item goes
-   through `spec-advisor` first. Do not implement from the raw issue
+   through `sdd-spec-advisor` first. Do not implement from the raw issue
    description alone.
-3. Fetch the issue (GitLab MCP or `glab`) and cross-check it against the
+3. Fetch the issue through the forge named by `scm.type` (its MCP, else `glab` /
+   `gh`) and cross-check it against the
    spec's objective and acceptance criteria. If they've diverged (issue
    edited after the spec was drafted), flag it before writing code.
 
@@ -40,7 +42,7 @@ already exists. The spec is your contract; the code is your only output.
 Implementation regularly reveals spec gaps. When it does: **stop coding
 around it and flag it.** Tell the user (or post to the issue) exactly what
 the spec says, what reality is, and what you propose — then hand the spec
-change to `spec-advisor`. Silently diverging from the spec produces a
+change to `sdd-spec-advisor`. Silently diverging from the spec produces a
 merged MR whose description lies, which poisons the spec-repo write-back
 and everything retrieved from it later.
 
@@ -48,14 +50,14 @@ and everything retrieved from it later.
 
 - All acceptance criteria demonstrably met (tests passing, by exit code).
 - Branch pushed, MR opened (or updated) referencing the issue.
-- `spec-advisor` invoked (or the user told to invoke it) to render the
+- `sdd-spec-advisor` invoked (or the user told to invoke it) to render the
   spec into the MR description — you never write the MR description
   yourself.
 
 ## Don'ts
 
 - Don't edit `.sdd/spec.md` or anything in spec-repo.
-- Don't write the MR description — that surface belongs to spec-advisor.
+- Don't write the MR description — that surface belongs to sdd-spec-advisor.
 - Don't write to or reindex the RAG.
 - Don't implement without a spec, and don't invent acceptance criteria.
 - Don't touch work items other than the one you were given — scope creep
