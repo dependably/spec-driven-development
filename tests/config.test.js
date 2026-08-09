@@ -1,4 +1,4 @@
-// sdd.config.yml and forge detection. The config is committed and hand-edited,
+// .sddconfig and forge detection. The config is committed and hand-edited,
 // so what matters is that what we write parses back to what we meant, and that
 // a malformed file is named precisely instead of half-read.
 

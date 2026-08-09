@@ -23,8 +23,8 @@ draft for a human to accept.**
 
 ## Setup
 
-1. Read `sdd.config.yml` at the repo root; stop with a clear message if missing
-   (template: `{{SDD_ROOT}}/templates/sdd.config.yml`).
+1. Read `.sddconfig` at the repo root; stop with a clear message if missing
+   (template: `{{SDD_ROOT}}/templates/.sddconfig`).
 2. Confirm forge access for the `scm.type` in the config (its MCP, else `glab` /
    `gh`). Local `git log` is cheaper for
    commits and works offline — use it for commit data and reserve the API for

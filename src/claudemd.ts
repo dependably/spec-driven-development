@@ -98,7 +98,7 @@ export function renderBlock(config: SddConfig, version: string): string {
       'Design intent for this repo is committed and indexed in a separate spec',
       `repo: ${config.spec_repo.url}`,
       '',
-      '`sdd.config.yml` at the repo root configures it — the RAG endpoint, the MCP',
+      '`.sddconfig` at the repo root configures it — the RAG endpoint, the MCP',
       'server registered against that endpoint, and which forge this repo lives on.',
       'Run `sdd doctor` if retrieval looks wrong before assuming the specs are.',
       '',

@@ -38,8 +38,8 @@ existing index.
    a known spec. Report the numbers — "ingest exited 0" is not
    verification.
 4. Hand the admin the query endpoint URL and bearer token, to register as
-   an MCP server and to put in each source repo's `sdd.config.yml`
-   (template: `{{SDD_ROOT}}/templates/sdd.config.yml`).
+   an MCP server and to put in each source repo's `.sddconfig`
+   (template: `{{SDD_ROOT}}/templates/.sddconfig`).
 
 ## Full rebuild
 

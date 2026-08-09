@@ -3,7 +3,7 @@
  *
  * The front door. Bare, it is conversational; every prompt has a flag, so the
  * same run scripts for a fleet of repos. Re-running is a verify-and-repair pass,
- * never a reset: an existing `sdd.config.yml` is kept unless `--force`, because
+ * never a reset: an existing `.sddconfig` is kept unless `--force`, because
  * the file is committed and hand-edits to it are legitimate.
  *
  * What it will not do is guess. An endpoint, a forge project or a spec-repo URL
@@ -21,6 +21,7 @@ import {
   CONFIG_DEFAULTS,
   CONFIG_FILENAME,
   ConfigError,
+  LEGACY_CONFIG_FILENAME,
   SddConfig,
   configPath,
   readConfig,
@@ -48,7 +49,7 @@ export interface InitOptions {
   claudeMd: boolean;
   /** Report drift and write nothing. */
   check: boolean;
-  /** Rewrite an existing sdd.config.yml. */
+  /** Rewrite an existing .sddconfig. */
   force: boolean;
   /** Strip the CLAUDE.md block instead of writing one. */
   remove: boolean;
@@ -212,6 +213,18 @@ export async function init(opts: InitOptions): Promise<number> {
   let configChanged = false;
   const path = configPath(repo);
   const exists = existsSync(path);
+
+  // Without this, a repo still on the pre-0.2.0 filename looks not-yet-configured to
+  // the branch below, and init would answer its own questions from defaults —
+  // writing a second config alongside the real one and pointing the repo at an
+  // endpoint nobody chose. Refuse and name the rename instead.
+  if (!exists && existsSync(join(repo, LEGACY_CONFIG_FILENAME))) {
+    console.error(
+      `sdd: found ${LEGACY_CONFIG_FILENAME} but this version reads ${CONFIG_FILENAME} — ` +
+        `run \`git mv ${LEGACY_CONFIG_FILENAME} ${CONFIG_FILENAME}\` first (the contents are unchanged)`
+    );
+    return 2;
+  }
 
   try {
     if (exists && !opts.force) {

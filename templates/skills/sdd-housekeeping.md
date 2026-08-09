@@ -11,8 +11,8 @@ worse than one left visible.
 
 ## Setup
 
-1. Read `sdd.config.yml`; stop with a clear message if missing (template:
-   `{{SDD_ROOT}}/templates/sdd.config.yml`).
+1. Read `.sddconfig`; stop with a clear message if missing (template:
+   `{{SDD_ROOT}}/templates/.sddconfig`).
 2. Pull a fresh clone/update of spec-repo to a scratch location.
 3. Confirm the **team** RAG endpoint is reachable. A personal mirror is
    never the audit target — if the configured endpoint is a localhost
