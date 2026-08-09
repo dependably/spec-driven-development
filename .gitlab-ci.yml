@@ -368,8 +368,68 @@ sbom-publish:
         --form-string "projectVersion=$VERSION" \
         -F "bom=@sbom.json")
       case "$status" in
-        200) echo "SBOM uploaded";;
+        200) : ;;
         *) echo "SBOM upload failed (HTTP $status):" >&2; cat /tmp/bom.out >&2; exit 1;;
+      esac
+    - |
+      set -eu
+      BASE="${dependencyTrack_url%/}"
+      PROJECT="@dependably/sdd"
+      VERSION=latest
+      # A 200 here means QUEUED, not ingested. `POST /api/v1/bom` is asynchronous:
+      # it returns a processing token and hands the BOM to a worker, so a BOM that
+      # fails validation downstream leaves the job green and no project in the UI.
+      # That is exactly what happened — three pipelines reported "SBOM uploaded"
+      # with nothing to show for it. Same false-positive shape as a bare
+      # `npm publish` against an endpoint that 200s the PUT.
+      TOKEN=$(sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/bom.out)
+      if [ -z "$TOKEN" ]; then
+        echo "ERROR: upload returned 200 but no processing token; body was:" >&2
+        cat /tmp/bom.out >&2
+        exit 1
+      fi
+      echo "Queued as $TOKEN — waiting for Dependency-Track to finish processing…"
+      i=0
+      while [ "$i" -lt 60 ]; do
+        st=$(curl -sS -H "X-Api-Key: $dependencyTrack_token" "$BASE/api/v1/bom/token/$TOKEN" || echo '')
+        case "$st" in
+          *'"processing":false'*|*'"processing": false'*) break ;;
+        esac
+        i=$((i + 1))
+        sleep 2
+      done
+      if [ "$i" -ge 60 ]; then
+        echo "ERROR: still processing after 120s — the BOM was accepted but never ingested." >&2
+        exit 1
+      fi
+      # Processing finished, which still does not prove the project exists — a
+      # rejected BOM also finishes. Ask for the project by name and version.
+      code=$(curl -sS -o /tmp/proj.out -w '%{http_code}' \
+        -H "X-Api-Key: $dependencyTrack_token" --get \
+        --data-urlencode "name=$PROJECT" --data-urlencode "version=$VERSION" \
+        "$BASE/api/v1/project/lookup")
+      case "$code" in
+        200)
+          echo "✓ SBOM ingested — $PROJECT@$VERSION is live in Dependency-Track:"
+          sed -n 's/.*"uuid"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/  uuid: \1/p' /tmp/proj.out | head -1
+          echo "  $BASE/projects"
+          ;;
+        401|403)
+          # The upload key legitimately may not carry VIEW_PORTFOLIO. Not a
+          # failure, but say so — an unverifiable upload must not read as verified.
+          echo "NOTE: processing completed, but this API key cannot read the portfolio"
+          echo "      (HTTP $code on /project/lookup), so ingestion is UNVERIFIED here."
+          echo "      Grant VIEW_PORTFOLIO to the upload key to close this gap."
+          ;;
+        404)
+          echo "ERROR: processing completed but $PROJECT@$VERSION does not exist." >&2
+          echo "The BOM was accepted and then rejected during ingestion." >&2
+          cat /tmp/proj.out >&2
+          exit 1
+          ;;
+        *)
+          echo "ERROR: project lookup failed (HTTP $code):" >&2; cat /tmp/proj.out >&2; exit 1
+          ;;
       esac
 
 # Release publish to our own registry — the real version, under `latest`.
