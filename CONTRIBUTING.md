@@ -85,16 +85,28 @@ npm install @dependably/sdd@dev --registry https://dependably.northwardlabs.ca/n
 | Variable | Scope | Used for |
 |---|---|---|
 | `REGISTRY_URL` | unprotected | Instance base URL; the npm registry is `$REGISTRY_URL/npm/` |
-| `REGISTRY_KEY` | unprotected, masked | **Read only.** Restoring dependencies. Unprotected so MR pipelines resolve through the private feed — which means every MR can read it |
-| `REGISTRY_PUBLISH_KEY` | **protected**, masked | **Publish only.** Deliberately a different token: reusing the restore key would give publish rights on our own registry to anyone who can open a merge request, and registry versions are immutable |
+| `REGISTRY_KEY` | unprotected, masked | Restoring dependencies, and — today — publishing too. Unprotected so MR pipelines can resolve through the private feed, which means **every merge request can read it** |
+| `REGISTRY_PUBLISH_KEY` | **protected**, masked | Optional, and not currently set. If it exists, the publish jobs prefer it automatically; see the note below |
 | `dependencyTrack_url` / `dependencyTrack_token` | protected | SBOM upload |
 | `SONAR_HOST_URL` / `SONAR_TOKEN` | protected | SonarQube (default branch only). The job's rule requires `SONAR_TOKEN`, so an unset token means the scan silently does not run at all — no job appears in the pipeline. The project key is **not** a variable; it lives in `sonar-project.properties` |
 | `GITHUB_MIRROR_TOKEN` / `GITHUB_MIRROR_REPO` | protected | Pushing to the public GitHub mirror |
 
-`v*` must be in **Protected Tags**. GitLab exposes a protected variable only on a
-protected branch or protected tag, so an unprotected release tag runs `publish`
-without `REGISTRY_PUBLISH_KEY` in scope and the job refuses rather than
-publishing unauthenticated.
+### A known, accepted risk in the publish path
+
+Publishing currently uses `REGISTRY_KEY`, the same token used to restore. That
+token is exposed to unprotected refs — a merge-request pipeline's `npm ci`
+resolves through the private feed, which only works because the variable is in
+scope there. An MR pipeline runs code authored in the merge request, so **anyone
+who can open a merge request can read the token and publish to the registry the
+rest of the suite installs from**, and registry versions are immutable, so a bad
+publish can only be superseded, never withdrawn.
+
+This is accepted for now because the alternative is a token that does not exist.
+To close it, create `REGISTRY_PUBLISH_KEY` as a **protected + masked** variable
+scoped to publish; the publish jobs already prefer it when present, so no
+pipeline change is needed. Protecting `v*` in **Protected Tags** is worth doing
+regardless — it controls who can cut a release — but it only becomes a
+credential boundary once that separate token exists.
 
 ## Reporting security issues
 
