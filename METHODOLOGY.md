@@ -13,7 +13,7 @@ through it.
 
 | | spec-repo | source-repo(s) |
 |---|---|---|
-| Contains | specs (design docs, one per work item) | code |
+| Contains | specs — standing design plus one record per work item (§8) | code |
 | Git-tracked | yes | yes |
 | Indexed by RAG | **yes — the only corpus** | no |
 | Rate of change | low, deliberate | high, continuous |
@@ -34,7 +34,44 @@ Source is excluded from the index by design, not oversight:
 `sdd-implement` may read source directly (grep/read/etc.) but has
 no write access to the RAG index and does not trigger re-indexing.
 
+**The boundary is about indexing, not about knowledge.** Excluding source from
+the corpus does not forbid tooling in the source repo from validating claims
+made about it — a source-repo CI job that checks every `source_refs` path still
+resolves is squarely on the right side of this line, and is a better place for
+that check than a daily audit reaching in from outside.
+
+**Naming.** A spec repo is named for the source repo it describes, with a
+`.spec` suffix: `dependably-community` → `dependably-community.spec`. Trivial,
+but worth writing down before the sixth adopting repo invents a seventh
+convention.
+
 ## 2. Work item requirements
+
+### 2.0 Materiality — what actually requires a spec
+
+Not every merged change earns the full ceremony of §3, and pretending otherwise
+is how a methodology gets abandoned. The observed equilibrium when everything is
+mandatory is **zero specs**: the first adopting repo ran a long stream of merged
+MRs and wrote no work-item spec at all, because the only options on offer were
+full ceremony or nothing.
+
+So the two obligations are separated, and only the cheaper one is mandatory:
+
+- **Mandatory — the standing-spec amendment.** An MR touching a path in an
+  active standing spec's `source_refs` either amends that spec, or records why
+  it doesn't. Nothing else. `sdd-spec-review` reports the gap at review time
+  (§4.6) and `sdd-housekeeping` catches what got past it (§7.8); a ticketless
+  amendment needs no work item at all (§4.2 mode 4).
+- **Optional — the `SPEC-<iid>` work-item spec.** Required for
+  `work_item_type: feature`, and for any change that makes a decision no
+  standing spec covers. Otherwise it is a judgement call the author makes.
+
+This inverts the usual emphasis on purpose. The per-ticket record has real but
+modest retrieval value; the standing spec is what someone actually retrieves a
+year later, and it is the one that goes quietly wrong. Protecting the
+higher-value artifact with the smaller ask is what a real MR stream can sustain.
+
+### 2.1 Spec-readiness
 
 A work item is not spec-ready until it declares:
 
@@ -50,6 +87,10 @@ named — it is not silently patched or guessed at, because a guessed
 objective is worse than no spec.
 
 ## 3. Lifecycle
+
+This is the full path, for work that clears §2.0's materiality bar. A change
+that doesn't still owes the standing-spec amendment — that obligation is
+unconditional, and it enters at the review step, not at the top.
 
 ```
 GitLab issue opened
@@ -96,33 +137,35 @@ Each skill is defined with explicit **does** and **don'ts** — the don'ts are
 load-bearing, not boilerplate, since the whole point of splitting skills is
 to keep each one from drifting into another's job.
 
-All seven carry the `sdd-` prefix and ship as one plugin (§11), so it is
-visible at a glance which skills belong to this methodology and which are
-just whatever else the developer has installed.
+All carry the `sdd-` prefix and are rendered into a project by `sdd init`
+(§11), so it is visible at a glance which skills belong to this methodology and
+which are just whatever else the developer has installed.
 
-### 4.0 `sdd-init`
+**Setup is a command, not a skill.** Writing config, rendering skills,
+scaffolding a spec repo, and checking that the whole chain works are mechanical
+and worth testing, so they live in the CLI — `sdd init`, `sdd doctor`,
+`sdd validate`, `sdd update`. What remains a skill is the work that needs
+judgement about *content*: what a spec should say, whether a change agrees with
+one, what history can honestly support. A health check written as prose cannot
+be shown to go red; one written as code can, and that distinction is why the
+split falls where it does.
 
-The entry point. Every other skill refuses to run without `sdd.config.yml`, so
-something has to write it — and, more importantly, has to prove the chain it
-describes actually works.
+### 4.0 Setup — `sdd init` and `sdd doctor` (CLI)
 
-**Does**
-- Writes `sdd.config.yml` and registers the RAG MCP server.
-- Runs a preflight that reports each check as PASS / FAIL / NO SIGNAL, and
-  distinguishes failures that manual setup silently merges: unreachable vs. 401,
-  an endpoint that answers but holds no index, and an MCP whose URL disagrees
-  with `rag.endpoint`.
-- Reports whether the forge MCP is connected.
-- Re-runs as a pure verification pass, so it doubles as the diagnostic for "the
-  skills say this repo isn't configured".
+Every skill refuses to run without `sdd.config.yml`, so something has to write
+it — and, more importantly, has to prove the chain it describes actually works.
 
-**Don'ts**
-- Does not collect, store, or repair **forge** credentials — it reports their
-  absence and points at `claude mcp`. The forge is the user's relationship, not
-  this methodology's.
-- Does not write any token into `sdd.config.yml`, which is committed.
-- Does not stand up the stack itself — that is `sdd-rag-init` (§4.4), which
-  verifies index counts in a way `sdd-init` deliberately doesn't duplicate.
+`sdd init` writes the config, renders the skills, adds the `CLAUDE.md` block,
+gitignores `.sdd/`, and can scaffold a new spec repo. `sdd doctor` reports each
+check as PASS / FAIL / NO SIGNAL and distinguishes failures that manual setup
+silently merges: unreachable vs. 401, an endpoint that answers but holds no
+index, and an MCP whose URL disagrees with `rag.endpoint`.
+
+Neither collects, stores, or repairs **forge** credentials. They report absence
+and point at `claude mcp`; the forge is the user's relationship, not this
+methodology's. Neither writes a token into `sdd.config.yml`, which is committed.
+Neither stands up the RAG stack — that is `sdd-rag-init` (§4.4), which verifies
+index counts in a way setup deliberately doesn't duplicate.
 
 **Why the endpoint/MCP cross-check earns its place**: `rag.endpoint` and the MCP
 registration are two independent copies of the same fact. Queries follow the
@@ -270,7 +313,7 @@ and reports where the two disagree.
 - Does not report "clean" off degraded retrieval, and does not treat silence in
   the corpus as approval.
 
-It overlaps `sdd-housekeeping`'s unamended-change check (§7.6) on purpose, at a
+It overlaps `sdd-housekeeping`'s unamended-change check (§7.8) on purpose, at a
 different moment: review time, when the finding is still a comment, rather than
 the next morning, when it is already merged.
 
@@ -333,16 +376,40 @@ reports; remediation writes go through `sdd-spec-advisor`).
 4. A work-item spec in spec-repo with no corresponding GitLab issue reference
    (orphaned spec — unclear provenance). Standing specs are exempt: they have no
    owning issue by design.
-5. **Source drift** — a path in a spec's `source_refs` whose last commit in the
-   source repo is newer than the spec's own last commit. The code moved and the
-   spec may not have.
-6. **Unamended change** — a merged MR touched a path listed in a standing spec's
-   `source_refs`, and no work-item spec asserts an `amends` edge to it.
-7. A `components` value not present in spec-repo's `taxonomy.yml`.
+5. **Mixed embedding models** — indexed specs carrying more than one
+   `embedding_model`, which makes similarity scores incomparable across the
+   corpus.
+6. **Source drift** — a path in a spec's `source_refs` whose last commit in the
+   source repo is newer than the spec's own **`reviewed_at`** (§8). The code
+   moved and nobody has confirmed the spec since.
 
-Checks 5 and 6 read `git log` in the source repo. That is read-only metadata,
-not indexing — the source corpus is still excluded from RAG (§1), and
+   The baseline is deliberately not the spec file's own last commit. That looks
+   equivalent and is self-disarming: one repo-wide cosmetic commit resets every
+   spec's clock at once and the whole audit goes quiet. This is not
+   hypothetical — it happened, and the audit reported clean over a corpus
+   containing a spec that was demonstrably wrong.
+7. **Broken source ref** — a `source_refs` path that no longer resolves, or a
+   `path#Symbol` anchor whose symbol is gone from the file it names. The bare
+   path is structurally blind here: the file survives a refactor that moved the
+   method the spec is actually about, so nothing complains.
+8. **Unamended change** — a merged MR touched a path listed in a standing spec's
+   `source_refs`, and no work-item spec asserts an `amends` edge to it.
+9. A `components` value not present in spec-repo's `taxonomy.yml`.
+10. **Vanished gate** — a name in a spec's `enforced_by` (§8) that appears
+    nowhere in the source repo. The spec still claims an invariant is enforced
+    by a test that has been deleted or renamed. This one rots in silence:
+    removing a compliance test fails nothing.
+
+Checks 6, 7, 8 and 10 read the source repo — `git log`, `git show --stat`, and
+grep over the specific files and symbols a spec names. That is read-only, not
+indexing: the source corpus is still excluded from RAG (§1), and
 `sdd-housekeeping` still writes nothing anywhere.
+
+Every check here runs spec → code. Nothing in this list runs code → spec, so it
+can report that a spec is stale but never that one is *missing*. That gap is
+filled at a different layer: `taxonomy.yml` is the team's own list of subsystems
+worth naming, so `sdd validate` reports terms with no spec at all — turning
+"what should we write next" into a report rather than a vibe.
 
 Each is reported as a distinct, named finding — "alignment" is a report
 category, not a single boolean.
@@ -390,6 +457,8 @@ corrections: []                    # ticketless fixes: {date, what, why}
 source_refs:                       # source-repo paths this spec describes
   - src/.../EnvelopeProtector.cs
   - src/.../CoreStartupService.cs#MigrateSecretsToEnvelopeAsync   # optional symbol anchor
+enforced_by:                       # gates that make this spec's invariants binding
+  - EnvelopeProtectorComplianceTests
 edges:
   supersedes: []
   depends-on: []
@@ -411,6 +480,13 @@ rejects terms not in it, so tags cannot drift into freeform.
 `source_refs` lists the files that would make the spec **wrong** if they
 changed — not every file a feature touches. It is what makes staleness
 machine-checkable (§7).
+
+`enforced_by` names the tests and CI gates that make a spec's `## Invariants`
+binding. The body already states how each rule is enforced, in prose — but
+prose cannot be reported on. Naming the gates makes both failure directions
+mechanical: an invariant with no gate (`sdd validate` warns), and a gate deleted
+while the spec still claims it (§7 check 10). It is invalid on `kind:
+work-item`; the invariant belongs on the standing spec the work item amends.
 
 **Body shape varies by kind**, and the H2 names matter: the ingester chunks on
 `## `, so each H2 section is embedded and retrieved on its own. A rule that a
@@ -437,8 +513,13 @@ install (reference implementation: `deploy/` in this repo). One
 
 - **Qdrant** — vector store
 - **Neo4j** — graph store for spec edges
-- **ingest** — the `sdd-rag-init` job container: clones spec-repo, parses
-  frontmatter, chunks/embeds bodies, writes both stores, then exits
+- **ingest** — the `sdd-rag-init` job container: clones spec-repo, calls
+  `sdd parse` for the parsed corpus, embeds the chunks it returns, writes both
+  stores, then exits. It does **not** parse markdown itself: the format has one
+  implementation, in the CLI (§11). That seam matters more than sharing
+  validation would, because chunk boundaries decide what actually gets embedded
+  — a second parser could warn an author about one boundary while the index used
+  another
 - **ingest-scheduler** — the same image on a loop, polling spec-repo hourly (at
   a random minute inside the hour, so several instances don't hit the forge
   together) and re-indexing only when the revision has actually moved. A poll
@@ -525,30 +606,46 @@ The gitignored working state lives under `.sdd/` (spec working file,
 scratch). Skills read `sdd.config.yml` first and fail with a clear message
 if it's missing — they never guess endpoints.
 
-## 11. Packaging and naming
+## 11. Packaging and distribution
 
-The methodology is only adopted if it can be installed. Three rules make
-the bundle legible on a developer's machine:
+The methodology is only adopted if it can be installed, and it stays adopted
+only if an install cannot silently rot.
 
-1. **One prefix.** Every skill is `sdd-*` (`sdd-spec-advisor`,
-   `sdd-implement`, `sdd-housekeeping`, `sdd-rag-init`). A developer
-   scanning their installed skills can tell instantly which ones came from
-   here, and invoking one by name is unambiguous.
-2. **One unit of installation.** The seven skills ship as a single Claude
-   Code plugin (`plugins/spec-driven-development/`), with this repo acting
-   as its marketplace. They install, update, and uninstall together —
-   there is no supported state where a team runs `sdd-spec-advisor` without
-   `sdd-housekeeping` watching for the write-backs it is supposed to
-   perform. A script (`install.sh`) covers setups that can't use plugins;
-   it is a fallback, not a second product.
-3. **The same prefix off-skill.** `sdd.config.yml` at the source-repo root
-   (§10), `.sdd/` for gitignored working state (§8). Configuration and
-   working files are as recognisable as the skills.
+**It ships as a CLI**, `@dependably/sdd` on public npm, invoked as `sdd`. The
+CLI does the mechanical work — scaffold a spec repo, write and verify
+configuration, validate the corpus, render agent instructions — and *generates*
+the agent-facing skill files rather than being a plugin for one agent.
 
-The plugin ships the skills, their templates, and a reference copy of the
-spec schema — not the RAG stack. `deploy/` (§9) is infrastructure an admin
-stands up once per team, so it stays in this repo rather than being
-installed onto every developer's machine.
+That choice is a correction, not a preference. The previous shape was a Claude
+Code plugin, and plugin installs are cached per version. The cache sat at
+`0.1.0` holding five of seven skills, four of them already stale, while the
+plugin manager reported it installed and healthy — and no update could fire,
+because the version it would have updated *to* was the one already installed.
+The two skills missing were the setup verifier and the pre-merge reviewer: the
+two that would have caught it. A package manager solves this problem already;
+we should not have been solving it ourselves.
+
+Four rules follow:
+
+1. **One prefix.** Every skill is `sdd-*`, the CLI is `sdd`, the config is
+   `sdd.config.yml` (§10), and gitignored working state is `.sdd/` (§8). A
+   developer scanning their tree can tell at a glance what came from here.
+2. **One unit of installation.** `npm install -g @dependably/sdd` brings the
+   commands and the templates together. There is no supported state where a
+   team runs `sdd-spec-advisor` without `sdd-housekeeping` watching for the
+   write-backs it is supposed to perform.
+3. **Generated files can always be regenerated.** Skills and the `CLAUDE.md` block are
+   written by `sdd init` and refreshed by `sdd update`. Anything generated is
+   marker-delimited or lives in its own directory, so it can be rewritten or
+   removed without touching hand-written content.
+4. **The format has exactly one implementation.** The rules live in the CLI;
+   the ingest job calls `sdd parse` rather than parsing markdown itself (§9).
+   A second implementation would let a warning describe one chunk boundary
+   while the index used another — a lie that would be very hard to notice.
+
+The CLI ships the commands, the skill templates, and the spec-repo scaffold —
+not the RAG stack. `deploy/` (§9) is infrastructure an admin stands up once per
+team, so it stays in the repo rather than on every developer's machine.
 
 ## 12. Open questions (not yet decided)
 

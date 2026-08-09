@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+/**
+ * @dependably/sdd — spec-driven development on RAG.
+ *
+ * Thin argument parsing only; every command lives in src/commands/.
+ */
+
+import { doctor } from './commands/doctor.js';
+import { init } from './commands/init.js';
+import { parse } from './commands/parse.js';
+import { update } from './commands/update.js';
+import { validate } from './commands/validate.js';
+import { packageVersion } from './paths.js';
+
+const USAGE = `sdd — spec-driven development on RAG
+
+Usage:
+  sdd init     [repo] [options]             configure a source repo
+  sdd doctor   [repo] [--json]              prove the chain works, link by link
+  sdd update   [repo] [--check]             regenerate agent files after an upgrade
+  sdd validate [repo] [--json] [--strict]   check a spec repo's format
+  sdd parse    [repo] --json                emit the parsed corpus (used by ingest)
+
+init options:
+  --rag-endpoint <url>        query API endpoint          (default http://localhost:8080/mcp)
+  --mcp-server <name>         MCP server registered against it   (default spec-rag)
+  --scm-type <gitlab|github>  forge flavour               (detected from the git remote)
+  --scm-project <path>        this repo's path on the forge      (detected)
+  --spec-repo <url>           git URL of the spec repo
+  --poll-interval <seconds>   re-index interval, mirrors the deployment (default 3600)
+  --spec-repo-scaffold <dir>  create a new spec repo from the template, then stop
+  --no-claude-md              leave CLAUDE.md alone
+  --remove                    strip the CLAUDE.md block and its separator
+  --force                     rewrite an existing sdd.config.yml
+  --yes                       take detected defaults without prompting
+
+Options:
+  --check     verify only; write nothing, exit non-zero on drift
+  --json      machine-readable output
+  --strict    treat warnings as failures (what CI uses)
+  -h, --help  show this help
+  -V          show version
+`;
+
+interface Parsed {
+  positional: string[];
+  flags: Map<string, string | true>;
+}
+
+/** Unknown flags are refused rather than ignored: a misspelt `--spec-repo` that
+ *  is silently dropped writes a config full of defaults and says it worked. */
+function parseArgs(args: string[], boolFlags: Set<string>, valueFlags: Set<string>): Parsed | string {
+  const positional: string[] = [];
+  const flags = new Map<string, string | true>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('-')) {
+      positional.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (boolFlags.has(name)) {
+      if (eq !== -1) return `${name} takes no value`;
+      flags.set(name, true);
+    } else if (valueFlags.has(name)) {
+      if (eq !== -1) {
+        flags.set(name, arg.slice(eq + 1));
+      } else {
+        const value = args[++i];
+        if (value === undefined) return `${name} needs a value`;
+        flags.set(name, value);
+      }
+    } else {
+      return `unknown option '${name}'`;
+    }
+  }
+  return { positional, flags };
+}
+
+function str(flags: Map<string, string | true>, name: string): string | undefined {
+  const value = flags.get(name);
+  return typeof value === 'string' ? value : undefined;
+}
+
+async function main(argv: string[]): Promise<number> {
+  const args = argv.slice(2);
+  if (args.length === 0 || args.includes('-h') || args.includes('--help')) {
+    console.log(USAGE);
+    return 0;
+  }
+  if (args[0] === '-V' || args[0] === '--version') {
+    console.log(packageVersion());
+    return 0;
+  }
+
+  const command = args[0];
+  const rest = args.slice(1);
+
+  switch (command) {
+    case 'init': {
+      const parsed = parseArgs(
+        rest,
+        new Set(['--no-claude-md', '--check', '--force', '--remove', '--yes']),
+        new Set([
+          '--rag-endpoint',
+          '--mcp-server',
+          '--scm-type',
+          '--scm-project',
+          '--spec-repo',
+          '--poll-interval',
+          '--spec-repo-scaffold'
+        ])
+      );
+      if (typeof parsed === 'string') return usageError(parsed);
+      const { flags } = parsed;
+      return init({
+        repo: parsed.positional[0] ?? '.',
+        ragEndpoint: str(flags, '--rag-endpoint'),
+        mcpServer: str(flags, '--mcp-server'),
+        scmType: str(flags, '--scm-type'),
+        scmProject: str(flags, '--scm-project'),
+        specRepo: str(flags, '--spec-repo'),
+        pollInterval: str(flags, '--poll-interval'),
+        scaffold: str(flags, '--spec-repo-scaffold'),
+        claudeMd: !flags.has('--no-claude-md'),
+        check: flags.has('--check'),
+        force: flags.has('--force'),
+        remove: flags.has('--remove'),
+        yes: flags.has('--yes')
+      });
+    }
+    case 'doctor': {
+      const parsed = parseArgs(rest, new Set(['--json']), new Set());
+      if (typeof parsed === 'string') return usageError(parsed);
+      return doctor({ repo: parsed.positional[0] ?? '.', json: parsed.flags.has('--json') });
+    }
+    case 'update': {
+      const parsed = parseArgs(rest, new Set(['--check', '--no-claude-md']), new Set());
+      if (typeof parsed === 'string') return usageError(parsed);
+      return update({
+        repo: parsed.positional[0] ?? '.',
+        check: parsed.flags.has('--check'),
+        claudeMd: !parsed.flags.has('--no-claude-md')
+      });
+    }
+    case 'validate': {
+      const parsed = parseArgs(rest, new Set(['--json', '--strict']), new Set());
+      if (typeof parsed === 'string') return usageError(parsed);
+      return validate({
+        repo: parsed.positional[0] ?? '.',
+        json: parsed.flags.has('--json'),
+        strict: parsed.flags.has('--strict')
+      });
+    }
+    case 'parse': {
+      const parsed = parseArgs(rest, new Set(['--json']), new Set());
+      if (typeof parsed === 'string') return usageError(parsed);
+      return parse(parsed.positional[0] ?? '.');
+    }
+    default:
+      console.error(`sdd: unknown command '${command}'\n`);
+      console.error(USAGE);
+      return 2;
+  }
+}
+
+function usageError(message: string): number {
+  console.error(`sdd: ${message}\n`);
+  console.error(USAGE);
+  return 2;
+}
+
+process.exitCode = await main(process.argv);

@@ -1,0 +1,281 @@
+/**
+ * `sdd init` — make one source repo able to talk to one spec index.
+ *
+ * The front door. Bare, it is conversational; every prompt has a flag, so the
+ * same run scripts for a fleet of repos. Re-running is a verify-and-repair pass,
+ * never a reset: an existing `sdd.config.yml` is kept unless `--force`, because
+ * the file is committed and hand-edits to it are legitimate.
+ *
+ * What it will not do is guess. An endpoint, a forge project or a spec-repo URL
+ * that was invented rather than detected produces a repo that looks configured
+ * and retrieves nothing — the exact failure the whole methodology is built to
+ * make impossible.
+ */
+
+import { cpSync, existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+
+import { ClaudeMdError, findBlock, removeBlock } from '../claudemd.js';
+import {
+  CONFIG_DEFAULTS,
+  CONFIG_FILENAME,
+  ConfigError,
+  SddConfig,
+  configPath,
+  readConfig,
+  renderConfig
+} from '../config.js';
+import { generateAgentFiles } from '../generate.js';
+import { templatePath, packageVersion } from '../paths.js';
+import {
+  detectScmType,
+  ensureSddIgnored,
+  gitRemote,
+  parseRemote,
+  suggestSpecRepoUrl
+} from '../repo.js';
+
+export interface InitOptions {
+  repo: string;
+  ragEndpoint?: string;
+  mcpServer?: string;
+  scmType?: string;
+  scmProject?: string;
+  specRepo?: string;
+  pollInterval?: string;
+  /** Maintain the CLAUDE.md block (`--no-claude-md` turns it off). */
+  claudeMd: boolean;
+  /** Report drift and write nothing. */
+  check: boolean;
+  /** Rewrite an existing sdd.config.yml. */
+  force: boolean;
+  /** Strip the CLAUDE.md block instead of writing one. */
+  remove: boolean;
+  /** Take detected defaults without prompting. */
+  yes: boolean;
+  /** Scaffold a new spec repo into this directory, then stop. */
+  scaffold?: string;
+}
+
+/** A setup problem the user has to resolve — reported, never worked around. */
+class InitError extends Error {}
+
+async function ask(question: string, fallback?: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    for (;;) {
+      const answer = (await rl.question(fallback ? `${question} [${fallback}]: ` : `${question}: `))
+        .trim();
+      if (answer !== '') return answer;
+      if (fallback !== undefined) return fallback;
+      console.log('  (required)');
+    }
+  } finally {
+    rl.close();
+  }
+}
+
+function positiveInt(raw: string, flag: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new InitError(`${flag} must be a positive whole number of seconds, got '${raw}'`);
+  }
+  return n;
+}
+
+async function resolveConfig(opts: InitOptions): Promise<SddConfig> {
+  const remote = parseRemote(gitRemote(opts.repo));
+  const interactive = !opts.yes && process.stdin.isTTY === true && process.stdout.isTTY === true;
+
+  const endpoint =
+    opts.ragEndpoint ??
+    (interactive ? await ask('RAG endpoint', CONFIG_DEFAULTS.endpoint) : CONFIG_DEFAULTS.endpoint);
+  const mcpServer =
+    opts.mcpServer ??
+    (interactive
+      ? await ask('MCP server name for that endpoint', CONFIG_DEFAULTS.mcpServer)
+      : CONFIG_DEFAULTS.mcpServer);
+  const pollInterval = opts.pollInterval
+    ? positiveInt(opts.pollInterval, '--poll-interval')
+    : CONFIG_DEFAULTS.pollIntervalSeconds;
+
+  const detectedType = remote ? detectScmType(remote.host) : undefined;
+  const scmType =
+    opts.scmType ??
+    (interactive
+      ? await ask('Forge (gitlab|github)', detectedType ?? CONFIG_DEFAULTS.scmType)
+      : (detectedType ?? CONFIG_DEFAULTS.scmType));
+  if (scmType !== 'gitlab' && scmType !== 'github') {
+    console.log(
+      `note   scm.type '${scmType}' is not a tested path — skills will say so rather ` +
+        'than behave as if it were GitLab'
+    );
+  }
+
+  let scmProject = opts.scmProject ?? remote?.project;
+  if (!scmProject && interactive) scmProject = await ask('This repo\'s path on the forge');
+  if (!scmProject) {
+    throw new InitError(
+      'cannot detect this repo\'s forge path (no git `origin` remote) — pass --scm-project'
+    );
+  }
+
+  const suggestion = suggestSpecRepoUrl(remote);
+  let specRepo = opts.specRepo;
+  if (!specRepo && interactive) specRepo = await ask('Spec repo git URL', suggestion);
+  // `--yes` may take the derived `<source-repo>.spec` URL because it is derived
+  // from the real remote; with no remote there is nothing to derive and we stop.
+  if (!specRepo && opts.yes) specRepo = suggestion;
+  if (!specRepo) {
+    throw new InitError(
+      'no spec repo URL' +
+        (suggestion ? ` — pass --spec-repo (convention suggests ${suggestion})` : ' — pass --spec-repo')
+    );
+  }
+
+  return {
+    rag: { endpoint, mcp_server: mcpServer, poll_interval_seconds: pollInterval },
+    scm: { type: scmType, project: scmProject },
+    spec_repo: { url: specRepo }
+  };
+}
+
+function scaffoldSpecRepo(dir: string): number {
+  const source = templatePath('spec-repo');
+  if (!existsSync(source)) {
+    console.error(
+      `sdd: this build ships no spec-repo template (looked in ${source}) — ` +
+        'reinstall @dependably/sdd'
+    );
+    return 2;
+  }
+  const dest = resolve(dir);
+  if (existsSync(dest) && readdirSync(dest).length > 0) {
+    console.error(`sdd: ${dest} already exists and is not empty — scaffold into a new directory`);
+    return 2;
+  }
+  mkdirSync(dest, { recursive: true });
+  cpSync(source, dest, { recursive: true });
+  console.log(`wrote  spec-repo scaffold into ${dest}`);
+  console.log('');
+  console.log('Next:');
+  console.log(`  1. edit ${join(dest, 'taxonomy.yml')} — it ships as a prompt, not a default;`);
+  console.log('     ingest enforces it, so a generic vocabulary bakes itself into every spec');
+  console.log(`  2. git init && git add . && git commit`);
+  console.log('  3. point a source repo at it with `sdd init --spec-repo <url>`');
+  return 0;
+}
+
+function removeClaudeMdBlock(repo: string, check: boolean): number {
+  const path = join(repo, 'CLAUDE.md');
+  if (!existsSync(path)) {
+    console.log('ok     no CLAUDE.md — nothing to remove');
+    return 0;
+  }
+  const current = readFileSync(path, 'utf8');
+  let next: string;
+  try {
+    next = removeBlock(current);
+  } catch (e) {
+    if (e instanceof ClaudeMdError) {
+      console.error(`FAIL   CLAUDE.md: ${e.message}`);
+      console.error('       fix the markers by hand; sdd will not guess where the block ends');
+      return 2;
+    }
+    throw e;
+  }
+  if (next === current) {
+    console.log('ok     CLAUDE.md holds no sdd block');
+    return 0;
+  }
+  if (check) {
+    console.log('drift  CLAUDE.md sdd block present (would be removed)');
+    return 1;
+  }
+  writeFileSync(path, next);
+  console.log('wrote  CLAUDE.md sdd block removed');
+  return 0;
+}
+
+export async function init(opts: InitOptions): Promise<number> {
+  if (opts.scaffold !== undefined) return scaffoldSpecRepo(opts.scaffold);
+
+  const repo = resolve(opts.repo);
+  if (!existsSync(repo)) {
+    console.error(`sdd: no such directory: ${repo}`);
+    return 2;
+  }
+  if (opts.remove) return removeClaudeMdBlock(repo, opts.check);
+
+  let config: SddConfig;
+  let configChanged = false;
+  const path = configPath(repo);
+  const exists = existsSync(path);
+
+  try {
+    if (exists && !opts.force) {
+      // A committed file that someone may have hand-edited: read it, do not
+      // rewrite it. Re-running init is a verify pass, not a reset.
+      config = readConfig(repo);
+      console.log(`ok     ${CONFIG_FILENAME} present (use --force to rewrite it)`);
+    } else {
+      config = await resolveConfig({ ...opts, repo });
+      // Stamp the CLI that wrote this, so doctor can catch a developer running
+      // a different version from the one the index and CI are pinned to.
+      config = { ...config, sdd_version: packageVersion() };
+      const rendered = renderConfig(config);
+      configChanged = !exists || readFileSync(path, 'utf8') !== rendered;
+      if (configChanged && !opts.check) writeFileSync(path, rendered);
+      console.log(
+        configChanged
+          ? `${opts.check ? 'drift ' : 'wrote '} ${CONFIG_FILENAME}`
+          : `ok     ${CONFIG_FILENAME} already current`
+      );
+    }
+  } catch (e) {
+    if (e instanceof InitError || e instanceof ConfigError) {
+      console.error(`sdd: ${e.message}`);
+      return 2;
+    }
+    throw e;
+  }
+
+  const ignore = ensureSddIgnored(repo, opts.check);
+  console.log(
+    ignore === 'present'
+      ? 'ok     .sdd/ already gitignored'
+      : ignore === 'added'
+        ? 'wrote  .sdd/ added to .gitignore'
+        : 'drift  .sdd/ is not gitignored (would be added)'
+  );
+
+  let generated;
+  try {
+    generated = generateAgentFiles(repo, config, { check: opts.check, claudeMd: opts.claudeMd });
+  } catch (e) {
+    if (e instanceof ClaudeMdError) {
+      console.error(`FAIL   CLAUDE.md: ${e.message}`);
+      console.error('       fix the markers by hand; sdd will not guess where the block ends');
+      return 2;
+    }
+    throw e;
+  }
+  for (const line of generated.messages) console.log(line);
+
+  const drifted = configChanged || ignore === 'would-add' || generated.changed;
+  if (opts.check) {
+    console.log(drifted ? '\nverdict: out of date — run `sdd init`' : '\nverdict: up to date');
+    return drifted ? 1 : 0;
+  }
+  console.log('\nverdict: configured — run `sdd doctor` to prove the chain works');
+  return 0;
+}
+
+/** Exposed so `sdd doctor` can report a malformed block without duplicating the
+ *  marker rules. */
+export function claudeMdBlockState(repo: string): 'present' | 'absent' | 'no-file' {
+  const path = join(repo, 'CLAUDE.md');
+  if (!existsSync(path)) return 'no-file';
+  return findBlock(readFileSync(path, 'utf8')) ? 'present' : 'absent';
+}

@@ -1,0 +1,44 @@
+# Controlled vocabulary for the `components:` frontmatter field.
+#
+# ============================================================================
+# REPLACE EVERY EXAMPLE BELOW BEFORE YOU WRITE YOUR FIRST SPEC.
+#
+# This file ships empty on purpose. Ingest rejects any `components` value not
+# listed here, so whatever is in this file becomes the vocabulary every spec
+# gets tagged with — and a generic term set gets baked into the corpus before
+# anyone notices it was wrong. Re-tagging afterwards is an MR against every
+# spec that exists.
+#
+# Until you uncomment real terms, `sdd validate` and ingest both fail with
+# "taxonomy.yml defines no terms". That failure is the reminder.
+# ============================================================================
+#
+# How it works:
+#
+# - Groups are presentational. Membership is flat — a term in any group is a
+#   valid term. Group names exist so a human reading the file can see the axes.
+# - Adding a term is a deliberate MR against this file, not a side effect of
+#   writing a spec. That is the whole point: tags cannot drift into freeform.
+# - A spec lists at least one term, from any group. Most list two or three:
+#   one assembly or plane, plus the concern it is about.
+#
+# Draw the terms from vocabulary your repo *already* enforces — assembly names,
+# CI guard names, compliance-test families, top-level source directories. A
+# taxonomy invented for the spec repo is a second naming scheme nobody uses.
+#
+# Add, rename, or drop groups freely; three is a starting shape, not a rule.
+
+assembly:
+  # Deployment or build boundaries — the things that ship separately.
+  # One term per assembly, named as the build names it.
+  # - core            # src/Acme.Core — the shared library everything links
+
+plane:
+  # Recurring axes that cut across assemblies — the distinctions your code
+  # already makes about who is calling and under which auth model.
+  # - control-plane   # /api/v1/… — humans and the admin UI
+
+concern:
+  # Cross-cutting subsystems. The strongest candidates are the ones that map to
+  # a named CI guard or compliance-test family, because those already exist.
+  # - tenancy         # org resolution, isolation, deployment mode

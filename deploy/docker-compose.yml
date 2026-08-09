@@ -22,6 +22,10 @@ x-ingest-env: &ingest-env
   OLLAMA_URL: http://ollama:11434
   EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
   EMBEDDINGS_API_KEY_FILE: /run/secrets/embeddings_api_key
+  # Where the sdd CLI is — ingest calls it instead of parsing markdown itself.
+  # The image installs it as `sdd`; override with e.g.
+  # "node /opt/sdd/dist/cli.js" when working on the format rules.
+  SDD_BIN: ${SDD_BIN:-sdd}
 
 services:
   qdrant:
@@ -50,6 +54,12 @@ services:
     build:
       context: .
       dockerfile: ingest/Dockerfile
+      # INTERIM: @dependably/sdd is unpublished, so the image installs the CLI
+      # from this repo's own dist/. Remove once the package is on npm — the
+      # Dockerfile then does a plain pinned `npm install -g` and needs no
+      # second context.
+      additional_contexts:
+        sdd-dist: ../dist
     profiles: ["ingest"]          # never starts with `up`; run explicitly
     environment:
       <<: *ingest-env
@@ -72,6 +82,12 @@ services:
     build:
       context: .
       dockerfile: ingest/Dockerfile
+      # INTERIM: @dependably/sdd is unpublished, so the image installs the CLI
+      # from this repo's own dist/. Remove once the package is on npm — the
+      # Dockerfile then does a plain pinned `npm install -g` and needs no
+      # second context.
+      additional_contexts:
+        sdd-dist: ../dist
     command: ["python", "schedule.py"]
     restart: unless-stopped
     environment:

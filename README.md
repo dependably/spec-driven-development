@@ -4,237 +4,177 @@ Specs that stay authoritative, versioned, and machine-retrievable —
 decoupled from the code they describe.
 
 Design intent lives in a **dedicated spec repo**, indexed by RAG (vector) +
-GraphRAG (relationships). Source code is deliberately **not** indexed: it
-churns on every commit, and an agent forced to reason about "what the code
-does" and "what the spec says it should do" at the same time does neither
-well. GitLab is the system of record for work items and merge requests.
+GraphRAG (relationships). Source code is deliberately **not** indexed: it churns
+on every commit, and an agent forced to reason about "what the code does" and
+"what the spec says it should do" at the same time does neither well.
 
-Everything ships under one prefix — seven `sdd-*` skills, one
-`sdd.config.yml`, one gitignored `.sdd/` working directory:
+```bash
+npx @dependably/sdd init          # no install
+# or
+npm install -g @dependably/sdd && sdd init
+```
 
-| skill | when you use it |
+Read [METHODOLOGY.md](METHODOLOGY.md) for the model. This page is how you get
+running.
+
+---
+
+## What it gives you
+
+**Commands** — the mechanical work, scriptable and testable:
+
+| command | what it does |
 |---|---|
-| `sdd-init` | **start here** — point a repo at the RAG and verify the whole chain works |
-| `sdd-spec-advisor` | a work item is opened, review comments land, or an issue closes |
+| `sdd init` | configure a repo: config file, agent skills, `CLAUDE.md` block, `.sdd/` gitignore |
+| `sdd doctor` | prove the chain works — endpoint, auth, MCP registration, index |
+| `sdd validate` | check a spec repo's format; what CI runs on every MR |
+| `sdd parse --json` | emit the parsed corpus (this is what the indexer consumes) |
+| `sdd update` | regenerate the generated agent files after upgrading |
+
+**Skills** — rendered into your project by `sdd init`, for the work that needs
+judgement about content rather than mechanics:
+
+| skill | when |
+|---|---|
+| `sdd-spec-advisor` | a work item opens, review comments land, or an issue closes |
 | `sdd-implement` | a validated work item has a spec and the code needs writing |
-| `sdd-spec-review` | reviewing an MR/PR — does the change agree with the specs? |
-| `sdd-backfill` | seeding a new spec repo, or filling gaps — reconstructs specs from forge history |
-| `sdd-housekeeping` | daily — audit spec-repo vs. the index vs. closed issues |
+| `sdd-spec-review` | reviewing an MR — does the change agree with the specs? |
+| `sdd-backfill` | seeding a corpus, or filling gaps, from forge history |
+| `sdd-housekeeping` | daily — spec repo vs. index vs. closed issues |
 | `sdd-rag-init` | first-time index bootstrap, or a full rebuild |
 
-Read [METHODOLOGY.md](METHODOLOGY.md) for the model these skills enforce.
-This page is how you get running.
+Setup is a command and not a skill on purpose: a health check written as prose
+can never be shown to go red, and one written as code can.
 
 ---
 
-## What you need first
-
-| | why |
-|---|---|
-| Claude Code | hosts the skills |
-| A **spec repo** (git) | the only RAG corpus; ADRs, architecture, designs, work-item specs |
-| GitLab access | issues and MRs — the GitLab MCP server, or the `glab` CLI as fallback |
-| Docker + Compose | only for whoever stands up the RAG stack |
-
-You do **not** need Docker to install the skills. If a teammate already runs
-the team RAG, you need its URL and token — nothing more.
-
----
-
-## 1. Install the skills
-
-The skills ship as a Claude Code plugin, so they install, update, and
-uninstall as one bundle.
+## 1. Adopt it in a source repo
 
 ```bash
-git clone https://github.com/<your-org>/spec-driven-development.git
+cd your-repo
+npx @dependably/sdd init
 ```
 
-Then, inside Claude Code:
+**Global install is optional, and pinning matters more than convenience.** The
+ingest image builds against a pinned CLI and the spec-repo CI job runs a pinned
+`npx`, because the format rules — frontmatter validation, the H2 chunk boundary,
+the character cap — are versioned. A global `sdd` is the one link in that chain
+that floats.
+
+So `sdd init` records the version that configured the repo in `sdd.config.yml`,
+and `sdd doctor` fails when the CLI you are running disagrees:
 
 ```
-/plugin marketplace add ./spec-driven-development
-/plugin install spec-driven-development@sdd
+FAIL  CLI version matches the config — running 0.4.0, but this repo was
+      configured by 0.1.0 — the format rules, rendered skills and chunk
+      boundaries may differ from what the index was built with
+      next: install 0.1.0, or run `sdd update` to move the repo to 0.4.0
 ```
 
-Or point the marketplace straight at the remote and skip the clone (you'll
-still want the clone if you're the one deploying the RAG stack):
-
-```
-/plugin marketplace add <your-org>/spec-driven-development
-/plugin install spec-driven-development@sdd
-```
-
-**Verify:** `/plugin` shows `spec-driven-development` installed, and the seven
-`sdd-*` skills are now available in any repo.
-
-<details>
-<summary>No plugins? Install the skills directly instead.</summary>
-
-`./install.sh` copies the seven skills into `~/.claude/skills/` (or, with
-`--project`, into `.claude/skills/` of the repo you run it from):
+Pin explicitly if you want that guaranteed rather than merely detected:
 
 ```bash
-./install.sh              # personal — all repos
-./install.sh --project    # this repo only
-./install.sh --uninstall  # remove them again
+npx @dependably/sdd@0.1.0 init
 ```
 
-The trade-off is that you update them by re-running the script, and
-`${CLAUDE_PLUGIN_ROOT}` references inside the skills resolve to the install
-directory rather than a managed plugin root — the script rewrites them so
-templates and reference files still resolve.
-</details>
+`sdd init` asks one question — connect to an existing RAG, or stand one up? —
+then writes `sdd.config.yml`, renders the skills, gitignores `.sdd/`, adds a
+marker-delimited block to `CLAUDE.md`, and runs the preflight.
 
-## 2. Stand up the RAG (once per team)
-
-Skip this if your team already has one — get the endpoint URL and bearer
-token from whoever runs it and go to step 3.
-
-The stack is a Docker Compose bundle: Qdrant (vectors), Neo4j (spec edges),
-an ingest job, and a query API exposed over MCP. Full walkthrough in
-[deploy/README.md](deploy/README.md); the short version:
+Every prompt has a flag, so adopting the sixth repo costs a command rather than
+a conversation:
 
 ```bash
-cd deploy
-cp .env.example .env                                    # SPEC_REPO_URL, EMBEDDING_MODEL, NEO4J_PASSWORD
-mkdir -p secrets
-printf '%s' '<read-only-deploy-token>' > secrets/spec_repo_token
-printf '%s' "$(openssl rand -hex 32)"  > secrets/query_api_token
-touch secrets/embeddings_api_key                        # only if EMBEDDINGS_PROVIDER=openai
-
-docker compose --profile ollama up -d
-docker compose exec ollama ollama pull nomic-embed-text
-docker compose run --rm ingest                          # clone, embed, index, verify
+sdd init --rag-endpoint http://rag.internal:8080/mcp \
+         --mcp-server spec-rag --scm-type gitlab \
+         --scm-project group/project \
+         --spec-repo https://forge/group/project.spec.git --yes
 ```
 
-Ingest verifies before it declares success — file count == vector count ==
-graph count, plus a smoke retrieval — and exits non-zero if they disagree. A
-partial index that reports success is exactly the drift `sdd-housekeeping`
-exists to catch.
+`sdd init --check` verifies without writing, which gives CI a way to assert a
+repo is still configured.
 
-Prefer to be walked through it: ask Claude to run **`sdd-rag-init`**.
+**`sdd.config.yml` holds no credentials.** It is committed. The RAG bearer token
+lives in the MCP registration; forge credentials belong to the forge MCP. `sdd`
+never collects, stores, or repairs a forge credential — it reports what is
+missing and points at `claude mcp`.
 
-Any developer can run the same bundle locally as a **personal mirror** — a
-read cache, free to be stale, never a write-back target, never audited.
+## 2. Create a spec repo
 
-## 3. Configure a source repo — `sdd-init`
-
-In each repo that follows the methodology, ask Claude to run **`sdd-init`**.
-It asks one question — connect to an existing RAG, or stand one up? — and then
-does the rest: registers the RAG MCP server, writes `sdd.config.yml`, gitignores
-`.sdd/`, and runs a preflight that reports every check as PASS / FAIL / NO
-SIGNAL.
-
-The preflight is the point. It separates failures that manual setup silently
-merges:
-
-- **unreachable** vs **401** — different problems, different fixes;
-- an MCP whose URL **disagrees with `rag.endpoint`** — otherwise you query the
-  team instance while `sdd-housekeeping` believes it's auditing a mirror;
-- an endpoint that answers but holds **no index**;
-- whether the **forge** MCP is connected.
-
-`sdd-init` never touches forge credentials — it reports what's missing and
-points at `claude mcp`. Re-running it is safe and becomes a pure verification
-pass, so it doubles as the answer to "why do the skills say this repo isn't
-configured?"
-
-<details>
-<summary>What it writes, if you'd rather do it by hand.</summary>
-
-```yaml
-rag:
-  endpoint: http://localhost:8080/mcp
-  mcp_server: spec-rag
-  poll_interval_seconds: 3600
-scm:
-  type: gitlab            # gitlab is the tested path
-  project: group/project
-spec_repo:
-  url: https://forge.example.com/group/spec-repo.git
-```
+One per source repo, named for it with a `.spec` suffix:
 
 ```bash
-claude mcp add --transport http spec-rag http://<rag-host>:8080/mcp \
-  -H "Authorization: Bearer <token-from-secrets/query_api_token>"
-echo '.sdd/' >> .gitignore
-git add sdd.config.yml .gitignore && git commit -m "Adopt spec-driven development"
+sdd init --spec-repo-scaffold ../your-repo.spec
 ```
 
-You'll also want the GitLab MCP registered — `sdd-spec-advisor` reads issues and
-writes MR descriptions through it. Without it the skills fall back to `glab`;
-without either they stop and say so rather than guessing.
-</details>
+That writes `CONVENTIONS.md` (the format contract), `taxonomy.yml`, a
+validate-on-MR pipeline, and the four kind directories under `specs/`.
 
-`sdd.config.yml` is committed and holds **no credentials** — the RAG token lives
-in the MCP registration. `.sdd/` is never committed; it's the spec's temporary
-home during implementation.
+**Edit `taxonomy.yml` before writing your first spec.** It ships as a prompt
+rather than a filled-in default: the vocabulary is enforced at index time, so a
+generic term set gets baked into the `components:` of every spec written before
+anyone notices it was wrong.
+
+An empty corpus is a legitimate state — the indexer reports "no specs yet" and
+exits clean. Nothing seeds an example spec, because invented content in a spec
+corpus is the exact failure this methodology exists to prevent.
+
+## 3. Stand up the RAG (once per team)
+
+Skip this if a teammate already runs one — get the endpoint and token from them.
+
+The stack is a Docker Compose bundle: Qdrant (vectors), Neo4j (spec edges), an
+ingest job, a scheduler, and a query API exposed over MCP. Full walkthrough in
+[deploy/README.md](deploy/README.md), or ask an agent to run `sdd-rag-init`.
+
+Ingest verifies before declaring success — file count == vector count == graph
+count, plus a smoke retrieval — and exits non-zero if they disagree. It re-polls
+hourly at a random minute and re-indexes only when the revision moved, so a poll
+costs one `git ls-remote` when nothing changed.
 
 ## 4. Run a work item through it
 
 ```
-issue opened  →  sdd-spec-advisor   validate shape, retrieve related specs, draft .sdd/spec.md
+issue opened  →  sdd-spec-advisor   validate shape, retrieve, draft .sdd/spec.md
               →  sdd-implement      branch, tests from acceptance criteria, code
-              →  sdd-spec-advisor   render spec into the MR description
+              →  sdd-spec-advisor   render the spec into the MR description
               →  (reviewing)        sdd-spec-review  does the change agree with the specs?
-              →  (review comments)  sdd-spec-advisor regenerates spec + description, with a changelog entry
-              →  issue closed       sdd-spec-advisor commits the spec to spec-repo, amends what it changed
-              →  daily              sdd-housekeeping confirms the write-back and checks for drift
+              →  issue closed       sdd-spec-advisor writes back and amends what changed
+              →  daily              sdd-housekeeping checks for drift
 ```
 
-`sdd-spec-review` is the human-invoked gate on an MR: it checks the diff against
-the work item's acceptance criteria and against the standing specs, and reports.
-It writes nothing to the forge — you post what's worth posting. Running it
-before merge is what stops a change quietly invalidating an architecture spec;
-`sdd-housekeeping` would only catch that the next morning.
+Two things the flow depends on, both enforced:
 
-Invoke a skill by name (`/sdd-spec-advisor`) or just describe the task —
-"draft the spec for issue 412", "audit the spec repo for drift".
-
-Two things the flow depends on, both enforced by the skills:
-
-- **A work item that isn't spec-ready gets bounced, not guessed at.** It
-  needs a type (bug/task/feature), one testable objective, acceptance
-  criteria as a checklist, a user statement, and — for bugs — steps to
-  reproduce with expected vs. actual.
-- **The spec is never silently overwritten.** Each review iteration appends
-  to a changelog, so the diff trail survives.
+- **A work item that isn't spec-ready gets bounced, not guessed at** — it needs a
+  type, one testable objective, acceptance criteria as a checklist, a user
+  statement, and for bugs, steps to reproduce.
+- **A change touching a standing spec's `source_refs` either amends that spec or
+  records why not.** `sdd-spec-review` catches this before merge, while it is
+  still a comment; `sdd-housekeeping` only catches it the next morning.
 
 ---
+
+## Upgrading
+
+```bash
+npm install -g @dependably/sdd@latest
+cd your-repo && sdd update      # regenerate skills and the CLAUDE.md block
+```
+
+Run `sdd update` in each project after upgrading. Generated files are either
+marker-delimited or live in their own directory, so regenerating never touches
+hand-written content.
+
+## Privacy
+
+No telemetry. `sdd` phones home to nothing, collects no usage data, and makes no
+network calls except to the RAG endpoint and forge you configure.
 
 ## Layout
 
 ```
-METHODOLOGY.md                        the methodology in full
-plugins/spec-driven-development/      the plugin — skills, templates, reference
-deploy/                               the RAG stack (Compose bundle)
-install.sh                            fallback installer for non-plugin setups
-.claude-plugin/marketplace.json       makes this repo installable as a marketplace
+src/                 the CLI — spec/format.ts is the single definition of the format
+templates/           skills and the spec-repo scaffold, rendered by sdd init
+deploy/              the RAG stack (Docker Compose)
+METHODOLOGY.md       the model these tools enforce
 ```
-
-## Updating
-
-Refresh the marketplace, then update the plugin from the `/plugin` menu:
-
-```
-/plugin marketplace update sdd
-```
-
-> **Editing a skill? Bump `version` in `plugins/spec-driven-development/.claude-plugin/plugin.json`.**
-> Installs are cached per version (`~/.claude/plugins/cache/sdd/spec-driven-development/<version>/`),
-> so an edit without a bump leaves every installed user on the old copy with no
-> signal that anything changed — and no update will ever fire, because the
-> version it would update *to* is the one they already have. This has bitten
-> this repo once already: two skills were missing and four were stale while
-> `/plugin` reported the plugin installed and healthy. To verify:
->
-> ```bash
-> diff -r ~/.claude/plugins/cache/sdd/spec-driven-development/<version>/skills \
->         plugins/spec-driven-development/skills
-> ```
-
-New specs land in the index by re-running ingest
-(`docker compose run --rm ingest`) — every run is a full re-ingest, since the
-corpus is small and low-churn by design. Git is the replication mechanism;
-indexes are derived state.

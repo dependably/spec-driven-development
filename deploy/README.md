@@ -61,6 +61,7 @@ index is already at that revision. Only a moved revision costs a re-embed.
 | `INGEST_INTERVAL_SECONDS` | `3600` | one poll per window |
 | `INGEST_JITTER_SECONDS` | `3600` | random offset inside the window; clamped to the interval, so there is still exactly one poll per window. `0` = poll on the boundary |
 | `INGEST_RUN_ON_START` | `false` | poll once at container start instead of waiting |
+| `SDD_BIN` | `sdd` | how to invoke the spec-format CLI (see below) |
 
 The jitter exists so that several personal mirrors pointed at the same forge
 don't all fetch on the minute.
@@ -70,6 +71,36 @@ by design, so there's no incremental bookkeeping to drift. A Neo4j-held advisory
 lock keeps a scheduled poll and a manual run from rebuilding on top of each
 other; the second one logs `Another ingest is in progress` and exits. The lock
 goes stale after 30 minutes so a killed container can't wedge the schedule.
+
+## Where the spec format lives
+
+Ingest does not parse markdown. It clones, calls `sdd parse --json <checkout>`
+and indexes exactly the specs and chunks that come back. The format rules —
+frontmatter validation, the H2 chunk boundary, the 3000-character cap — live in
+the `@dependably/sdd` CLI and nowhere else, because chunk boundaries decide what
+gets embedded and `sdd validate` warns authors about exactly those boundaries. A
+second implementation here would let the warning describe one boundary while the
+index used another.
+
+The image installs a **pinned** version of the CLI; a floating one could change
+the format rules under a running index. `SDD_BIN` says how to invoke it, so a
+development build works too:
+
+```bash
+SDD_BIN="node /opt/sdd/dist/cli.js" docker compose run --rm ingest
+```
+
+If the CLI is missing, ingest fails before it takes the lock. There is no
+fallback — falling back to a second parser is the drift this seam removes.
+
+What the CLI reports, ingest acts on:
+
+| CLI result | ingest |
+|---|---|
+| parse errors (`exit 1`) | refuses to write; exits 2 with the findings — a partial index is drift |
+| warnings (policy gaps, oversized sections, uncovered taxonomy terms) | printed, then indexed anyway; taking retrieval offline over a missing `reviewed_at` is worse than the gap. Spec-repo CI (`sdd validate --strict`) is the gate |
+| no specs yet, `specs/` present | clean no-op, exit 0 — a freshly scaffolded spec repo has not done anything wrong |
+| no `specs/` or no `taxonomy.yml` (`exit 2`) | fatal; that repo is malformed, not empty |
 
 ## Full rebuild (sdd-rag-init escalation)
 

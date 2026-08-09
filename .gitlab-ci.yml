@@ -1,0 +1,279 @@
+# CI/CD pipeline for @dependably/sdd (gitlab.northwardlabs.ca/moonlitlabs/spec-driven-development).
+#
+# GitLab is the source of truth and runs the authoritative pipeline. GitHub
+# (github.com/dependably/sdd) is the public mirror, and the *only* place the
+# package is published to npm — the `publish-github` gate below pushes the branch
+# and tags there, and that repo's .github/workflows/ci.yml does the npm publish
+# with provenance. Same arrangement as npm-check.
+#
+# Flow:  test  →  build  →  sbom  →  sbom-publish  →  mirror (manual)
+#
+#   test           lint, spelling, unit tests, secret scan, SonarQube, npm-check
+#   build          `npm run build` (tsc) then `npm pack` the publishable tarball
+#   sbom           CycloneDX SBOM on every pipeline, kept as an artifact
+#   sbom-publish   upload the SBOM to Dependency-Track on the default branch
+#   publish-github manual gate on a vX.Y.Z tag — mirrors the default branch +
+#                  tags to the public GitHub repo, reachable only after every
+#                  earlier stage has passed
+#
+# Releases are TAG-DRIVEN: push a `vX.Y.Z` tag on main and the mirror job appears
+# as a manual gate on that tag's pipeline, so the tag exists when GitHub receives
+# `--tags` and the npm publish fires there.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+  auto_cancel:
+    on_new_commit: interruptible
+
+default:
+  # Node 22 is the package's `engines.node` floor; the GitHub matrix also covers 24.
+  image: node:22
+  interruptible: true
+
+stages:
+  - test
+  - build
+  - sbom
+  - sbom-publish
+  - mirror
+
+# Restore through the private feed, never a public registry.
+#
+# REGISTRY_KEY is READ-only and unprotected on purpose, so an MR pipeline — which
+# runs code authored in the merge request and therefore sees every unprotected
+# variable — can resolve dependencies through the mirror. An MR that exfiltrates
+# it gains read access, not the ability to overwrite a published package.
+#
+# HARD-FAILS on an empty value rather than falling back to public: the lockfile
+# resolves every one of its entries against the private host, so a silent
+# fallback would either 404 or, worse, resolve a same-named package from
+# somewhere else. (GitHub Actions intentionally stays on public npm; see
+# .github/workflows/ci.yml.) Same shape as dependably-community's
+# `.private-registry-setup`, minus the NuGet half this repo has no use for.
+#
+# No `set -eu`: GitLab concatenates before_script and script into one shell, so
+# a stray `set -u` leaks into the job script and trips on optional unset vars.
+.registry_setup: &registry_setup |
+  if [ -z "${REGISTRY_URL:-}" ] || [ -z "${REGISTRY_KEY:-}" ]; then
+    echo "ERROR: REGISTRY_URL/REGISTRY_KEY are empty — refusing to restore from public registries." >&2
+    echo "Both are unprotected CI/CD variables; an empty value means they were removed or scoped out (e.g. a fork pipeline)." >&2
+    exit 1
+  fi
+  HOST=$(printf '%s' "$REGISTRY_URL" | sed -E 's|^https?://||; s|/.*||')
+  printf 'registry=%s/npm/\n//%s/npm/:_authToken=%s\nfund=false\n' \
+    "$REGISTRY_URL" "$HOST" "$REGISTRY_KEY" > "$HOME/.npmrc"
+  if grep -qiE 'registry\.npmjs\.org' "$HOME/.npmrc"; then
+    echo "ERROR: generated .npmrc still references a public host:" >&2
+    grep -niE 'registry\.npmjs\.org' "$HOME/.npmrc" >&2
+    exit 1
+  fi
+
+# Reusable npm dependency cache (keyed on the lockfile).
+.npm_install: &npm_install
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/
+  before_script:
+    - *registry_setup
+    - npm ci --cache .npm --prefer-offline
+
+lint:
+  stage: test
+  <<: *npm_install
+  script:
+    - npm run lint
+
+# Spelling is a hard gate, not advisory. This repo is mostly prose that gets
+# rendered into other people's repositories — skill files, CONVENTIONS.md, the
+# scaffold — so a typo here propagates rather than sitting in one place.
+# Unrecognised-but-correct terms go in .cspell/project-words.txt; the rule for
+# that file is in its header — a typo added to it is a typo defended forever.
+spelling:
+  stage: test
+  <<: *npm_install
+  script:
+    - npm run spell
+
+unit-tests:
+  stage: test
+  <<: *npm_install
+  script:
+    - npm test
+
+# Dogfood our own supply-chain checker against our own lockfile. Pinned: a
+# floating version would change what "passing" means without a diff to show it.
+npm-check:
+  stage: test
+  <<: *npm_install
+  script:
+    - npx -y @dependably/npm-check@1.8.0 audit package-lock.json
+
+# Secret scan — fail the pipeline if a committed secret is detected. Pinned by
+# digest so the scanner version can't drift, and deliberately the same digest as
+# the GitHub workflow so the two channels cannot disagree about what "clean"
+# means. --only-verified keeps it fast and false-positive-free; --fail hard-fails.
+secret-scan:
+  stage: test
+  image:
+    name: trufflesecurity/trufflehog:3.95.3@sha256:9cc33bb080cac0efbbf228a17667172875b529eeeab01efcc4697adfb55f568a
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  before_script: []
+  cache: []
+  script:
+    - trufflehog git "file://$CI_PROJECT_DIR" --only-verified --fail
+
+sonarqube-check:
+  stage: test
+  variables:
+    GIT_DEPTH: "0"
+    SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"
+  cache:
+    - key:
+        files:
+          - package-lock.json
+      paths:
+        - .npm/
+    - key: "${CI_JOB_NAME}"
+      paths:
+        - .sonar/
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SONAR_TOKEN'
+  before_script:
+    - *registry_setup
+    - npm ci --cache .npm --prefer-offline
+  script:
+    # Coverage is reported but never gates: `node --test --experimental-test-coverage`
+    # writes lcov, and a missing report degrades the scan to 0% coverage rather
+    # than failing it — the quality gate is the signal, not the scanner run.
+    - npm run build
+    # The lcov reporter will not create its destination directory, and fails
+    # silently into a 0% scan if it is missing.
+    - mkdir -p coverage
+    - node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info "tests/"*.test.js || true
+    - |
+      if [ ! -f coverage/lcov.info ]; then
+        echo "WARNING: coverage/lcov.info not found; coverage will report 0%" >&2
+      fi
+    - |
+      set -eu
+      VERSION=$(node -p "require('./package.json').version")
+      set -- -Dsonar.host.url="$SONAR_HOST_URL" -Dsonar.login="$SONAR_TOKEN" -Dsonar.projectVersion="$VERSION"
+      if [ -n "${SONAR_PROJECT_KEY:-}" ]; then
+        set -- "$@" -Dsonar.projectKey="$SONAR_PROJECT_KEY"
+      fi
+      npx sonar-scanner "$@"
+  allow_failure: true
+
+# Build the publishable tarball: transpile to dist/, then pack. `npm pack` honors
+# the package.json `files` allowlist, and dist/ only exists after the build —
+# packing without building would produce a tarball whose `bin` target is absent.
+build:
+  stage: build
+  <<: *npm_install
+  script:
+    - npm run build
+    - npm pack
+  artifacts:
+    paths:
+      - "*.tgz"
+    expire_in: 30 days
+
+sbom:
+  stage: sbom
+  <<: *npm_install
+  script:
+    - npm run sbom
+  artifacts:
+    paths:
+      - sbom.json
+    expire_in: 30 days
+
+# Publish the SBOM to Dependency-Track for continuous supply-chain monitoring.
+# Default branch only, own stage so it never races the `sbom` job's working dir.
+#
+# The text fields use `--form-string`, not `-F`: in a curl `-F` value a leading
+# `@` means "read this file", and the project name is the scoped package
+# `@dependably/sdd` — `-F "projectName=@dependably/sdd"` makes curl try to open a
+# file called `dependably/sdd` and fail with a misleading "failed to open/read
+# local data" even though sbom.json is present and fine. Only the actual upload
+# keeps `-F "bom=@sbom.json"`.
+sbom-publish:
+  stage: sbom-publish
+  image: alpine:3
+  # External write — never auto-cancel mid-upload.
+  interruptible: false
+  needs:
+    - job: sbom
+      artifacts: true
+  resource_group: sbom-publish
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - apk add --no-cache curl
+    - |
+      if [ -z "$dependencyTrack_url" ] || [ -z "$dependencyTrack_token" ]; then
+        echo "ERROR: dependencyTrack_url and dependencyTrack_token must be set as CI/CD variables." >&2
+        exit 1
+      fi
+    - |
+      set -eu
+      if [ ! -s sbom.json ]; then
+        echo "ERROR: sbom.json (from the sbom job artifact) is missing. Directory contents:" >&2
+        ls -la >&2
+        exit 1
+      fi
+      BASE="${dependencyTrack_url%/}"
+      PROJECT="@dependably/sdd"
+      VERSION=latest
+      echo "Publishing SBOM ($(wc -c < sbom.json) bytes) for $PROJECT@$VERSION to $BASE"
+      status=$(curl -sS -o /tmp/bom.out -w '%{http_code}' \
+        -X POST "$BASE/api/v1/bom" \
+        -H "X-Api-Key: $dependencyTrack_token" \
+        --form-string "autoCreate=true" \
+        --form-string "projectName=$PROJECT" \
+        --form-string "projectVersion=$VERSION" \
+        -F "bom=@sbom.json")
+      case "$status" in
+        200) echo "SBOM uploaded";;
+        *) echo "SBOM upload failed (HTTP $status):" >&2; cat /tmp/bom.out >&2; exit 1;;
+      esac
+
+# Mirror the default branch + tags to the public GitHub repo, which then runs its
+# own pipeline and publishes to npm with provenance. Manual, last stage, tag-only:
+# reachable only once every earlier gate has passed, so nothing reaches the public
+# mirror that has not been linted, spell-checked, tested, scanned and packed here.
+publish-github:
+  stage: mirror
+  image: alpine/git:latest
+  interruptible: false
+  resource_group: publish-github
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+      when: manual
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+  script:
+    - |
+      set -eu
+      if [ -z "${GITHUB_MIRROR_TOKEN:-}" ] || [ -z "${GITHUB_MIRROR_REPO:-}" ]; then
+        echo "ERROR: GITHUB_MIRROR_TOKEN and GITHUB_MIRROR_REPO must be set as CI/CD variables." >&2
+        echo "       GITHUB_MIRROR_REPO looks like 'dependably/sdd'." >&2
+        exit 1
+      fi
+      # Credential lives only in this one process's argv; never written to a file
+      # or echoed. The URL is rebuilt per push rather than stored as a remote.
+      REMOTE="https://x-access-token:${GITHUB_MIRROR_TOKEN}@github.com/${GITHUB_MIRROR_REPO}.git"
+      git push "$REMOTE" "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
+      git push "$REMOTE" "refs/tags/${CI_COMMIT_TAG}"
+      echo "Mirrored ${CI_COMMIT_TAG} to ${GITHUB_MIRROR_REPO}; its pipeline publishes to npm."
