@@ -1,24 +1,40 @@
 # CI/CD pipeline for @dependably/sdd (gitlab.northwardlabs.ca/moonlitlabs/spec-driven-development).
 #
-# GitLab is the source of truth and runs the authoritative pipeline. GitHub
-# (github.com/dependably/sdd) is the public mirror, and the *only* place the
-# package is published to npm — the `publish-github` gate below pushes the branch
-# and tags there, and that repo's .github/workflows/ci.yml does the npm publish
-# with provenance. Same arrangement as npm-check.
+# GitLab is the source of truth and runs the authoritative pipeline. The package
+# goes to TWO registries, and they are not interchangeable:
 #
-# Flow:  test  →  build  →  sbom  →  sbom-publish  →  mirror (manual)
+#   dependably.northwardlabs.ca  — our own registry, dogfooded. Published from
+#                                  here, by `publish` (release) and `publish-dev`
+#                                  (internal builds). This is the instance the
+#                                  whole suite resolves its dependencies through,
+#                                  so shipping to it is also a live exercise of it.
+#   npmjs.org                    — the public release. Published only from the
+#                                  GitHub mirror (github.com/dependably/sdd), by
+#                                  that repo's workflow, with provenance. Same
+#                                  arrangement as npm-check.
+#
+# Flow:  test  →  build  →  sbom  →  sbom-publish  →  publish  →  mirror (manual)
 #
 #   test           lint, spelling, unit tests, secret scan, SonarQube, npm-check
 #   build          `npm run build` (tsc) then `npm pack` the publishable tarball
 #   sbom           CycloneDX SBOM on every pipeline, kept as an artifact
 #   sbom-publish   upload the SBOM to Dependency-Track on the default branch
+#   publish        manual gate — `publish` on a vX.Y.Z tag (real version, `latest`),
+#                  `publish-dev` on main (`<version>-dev.<iid>.<sha>`, `dev` tag)
 #   publish-github manual gate on a vX.Y.Z tag — mirrors the default branch +
 #                  tags to the public GitHub repo, reachable only after every
 #                  earlier stage has passed
 #
-# Releases are TAG-DRIVEN: push a `vX.Y.Z` tag on main and the mirror job appears
-# as a manual gate on that tag's pipeline, so the tag exists when GitHub receives
-# `--tags` and the npm publish fires there.
+# Releases are TAG-DRIVEN: push a `vX.Y.Z` tag on main. Both publish gates and the
+# mirror gate appear on that tag's pipeline, so the tag exists when GitHub receives
+# `--tags` and the public npm publish fires there.
+#
+# PROTECTED REFS. `main` is a protected branch, and `v*` MUST be added to Protected
+# Tags. GitLab exposes a protected variable only to a pipeline running on a
+# protected branch or a protected tag — so an unprotected `v*` tag would run the
+# publish job without REGISTRY_PUBLISH_KEY in scope and fail the credential check
+# below. That failure is the correct outcome, but the fix is in project settings,
+# not in this file.
 
 workflow:
   rules:
@@ -40,6 +56,7 @@ stages:
   - build
   - sbom
   - sbom-publish
+  - publish
   - mirror
 
 # Restore through the private feed, never a public registry.
@@ -72,6 +89,65 @@ stages:
     grep -niE 'registry\.npmjs\.org' "$HOME/.npmrc" >&2
     exit 1
   fi
+
+# Publish-side credentials. Deliberately a DIFFERENT variable from the restore
+# key above, split by capability the way dependably-community splits REGISTRY_KEY
+# from REGISTRY_PUBLISH_KEY:
+#
+#   REGISTRY_KEY          READ/restore. Unprotected, so MR pipelines can resolve
+#                         dependencies — which also means every MR sees it, since
+#                         an MR pipeline runs code authored in the merge request.
+#   REGISTRY_PUBLISH_KEY  PUBLISH. Protected + masked, so it exists only on
+#                         protected refs and is invisible to a feature-branch
+#                         pipeline even when that branch fully controls the job
+#                         script.
+#
+# Reusing the restore key here would hand publish rights to anyone who can open a
+# merge request — on the registry the rest of the suite installs from. Registry
+# versions are immutable, so that is not a mistake you can take back.
+#
+# The `/npm/` suffix is load-bearing twice over: REGISTRY_URL is the instance BASE
+# url, a PUT to the bare host lands in the SPA/API fallback and 405s, and the
+# authToken nerf-dart must carry the same path or npm never attaches the token.
+.publish_auth: &publish_auth |
+  if [ -z "${REGISTRY_URL:-}" ] || [ -z "${REGISTRY_PUBLISH_KEY:-}" ]; then
+    echo "ERROR: REGISTRY_URL/REGISTRY_PUBLISH_KEY are empty — refusing to publish." >&2
+    echo "REGISTRY_PUBLISH_KEY must be a PROTECTED + MASKED CI/CD variable with npm publish rights." >&2
+    echo "If it is set and still empty here, this ref is not protected: add 'v*' to Protected Tags." >&2
+    exit 1
+  fi
+  REGISTRY_HOST=$(printf '%s' "$REGISTRY_URL" | sed -E 's#^https?://##; s#/+$##')
+  NPM_REGISTRY="${REGISTRY_URL%/}/npm/"
+  # No `always-auth`: the sibling pipelines carry it, but it is an npm 6 legacy
+  # option — npm >= 7 attaches a matching `_authToken` nerf-dart to every request
+  # to that URI, PUT and GET alike. npm 12 already warns "Unknown user config
+  # 'always-auth'. This will stop working in the next major version of npm", so
+  # keeping it buys nothing and eventually breaks the publish path. Verified
+  # against an auth-required registry: publish and the `npm view` read-back both
+  # authenticate without it, and both fail closed with no token at all.
+  {
+    echo "//${REGISTRY_HOST}/npm/:_authToken=${REGISTRY_PUBLISH_KEY}"
+  } > "$CI_PROJECT_DIR/.npmrc.publish"
+  # npm's verbose log carries the request Authorization header, and the job log is
+  # retained and broadly readable. Everything from a failed publish goes through
+  # this first — defence in depth, even though the variable is masked.
+  redact() {
+    sed -E 's/((authorization|authtoken|_auth|_password|bearer)[: =]+)[^ ]+/\1<redacted>/Ig; s/npm_[A-Za-z0-9]{6,}/npm_<redacted>/g'
+  }
+  npm_publish_verified() {
+    tarball=$1; shift
+    if ! npm publish "$tarball" --registry "$NPM_REGISTRY" \
+         --userconfig "$CI_PROJECT_DIR/.npmrc.publish" --loglevel verbose "$@" 2> publish.err; then
+      redact < publish.err >&2
+      echo "=== registry response (npm debug log, redacted) ===" >&2
+      LOG=$(grep -oE '/[^ ]+_logs/[0-9TZ_-]+-debug-[0-9]+\.log' publish.err | tail -1)
+      for f in "$LOG" /root/.npm/_logs/*-debug-*.log "$HOME"/.npm/_logs/*-debug-*.log; do
+        [ -n "$f" ] && [ -f "$f" ] && { echo "--- $f (redacted) ---" >&2; redact < "$f" >&2; break; }
+      done
+      return 1
+    fi
+    redact < publish.err >&2
+  }
 
 # Reusable npm dependency cache (keyed on the lockfile).
 .npm_install: &npm_install
@@ -248,10 +324,94 @@ sbom-publish:
         *) echo "SBOM upload failed (HTTP $status):" >&2; cat /tmp/bom.out >&2; exit 1;;
       esac
 
+# Release publish to our own registry — the real version, under `latest`.
+#
+# Publishes the tarball the `build` stage already packed, so what reaches the
+# registry is byte-identical to what was linted, tested, scanned and SBOM'd, and
+# `prepublishOnly` (which would re-run lint + tests) is deliberately skipped —
+# the test stage is the authoritative gate, not a second run inside the publish.
+#
+# Tag-only and manual: one publish per release, with no race between a main
+# pipeline and its tag pipeline.
+publish:
+  stage: publish
+  # External write — never auto-cancel it mid-upload.
+  interruptible: false
+  resource_group: publish
+  # Only the packed tarball; no source install, so no npm ci and no cache.
+  dependencies:
+    - build
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+      when: manual
+      allow_failure: false
+  script:
+    - *publish_auth
+    - TARBALL=$(ls ./*.tgz)
+    - PKG=$(node -p "const p=require('./package.json'); p.name + '@' + p.version")
+    - echo "Publishing $TARBALL ($PKG) to $NPM_REGISTRY as tag $CI_COMMIT_TAG"
+    # Fails if this version already exists — registry versions are immutable, so
+    # a re-release means bumping the version, never overwriting.
+    - npm_publish_verified "$TARBALL"
+    # A bare `npm publish` success can be a false positive against a non-registry
+    # endpoint that 200s the PUT. The read-back is what proves it is really live.
+    - echo "Verifying $PKG is live on the registry…"
+    - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.publish"
+    - echo "✓ $PKG published and verified on $NPM_REGISTRY"
+  after_script:
+    - rm -f "$CI_PROJECT_DIR/.npmrc.publish"
+
+# Internal-testing publish to our own registry, from main.
+#
+# npm has no equivalent of NuGet's --skip-duplicate and registry versions are
+# immutable, so republishing main's plain version would burn the next release
+# number. Every run instead publishes a unique prerelease,
+# <version>-dev.<pipeline-iid>.<short-sha>, under the `dev` dist-tag — so a plain
+# `npm install @dependably/sdd` (which resolves `latest`) never picks up an
+# internal build. Consume one deliberately with:
+#
+#   npm install @dependably/sdd@dev --registry https://dependably.northwardlabs.ca/npm/
+#
+# The version bump happens only in this job's checkout; nothing is committed.
+# Unlike `publish`, this re-packs (it must, to carry the dev version), so it needs
+# the devDependencies and therefore the restore-side registry setup as well.
+publish-dev:
+  stage: publish
+  <<: *npm_install
+  interruptible: false
+  resource_group: publish
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: false
+  script:
+    - *publish_auth
+    - |
+      BASE=$(node -p "require('./package.json').version")
+      DEV_VERSION="${BASE}-dev.${CI_PIPELINE_IID}.${CI_COMMIT_SHORT_SHA}"
+      npm version "$DEV_VERSION" --no-git-tag-version
+      echo "Internal test version: $DEV_VERSION"
+    - npm run build
+    - TARBALL=$(npm pack | tail -1)
+    - PKG=$(node -p "const p=require('./package.json'); p.name + '@' + p.version")
+    - echo "Publishing $TARBALL ($PKG, dist-tag dev) to $NPM_REGISTRY"
+    - npm_publish_verified "$TARBALL" --tag dev
+    - echo "Verifying $PKG is live on the registry…"
+    - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.publish"
+    - echo "✓ $PKG published (dist-tag dev) and verified on $NPM_REGISTRY"
+  after_script:
+    - rm -f "$CI_PROJECT_DIR/.npmrc.publish"
+
 # Mirror the default branch + tags to the public GitHub repo, which then runs its
-# own pipeline and publishes to npm with provenance. Manual, last stage, tag-only:
-# reachable only once every earlier gate has passed, so nothing reaches the public
-# mirror that has not been linted, spell-checked, tested, scanned and packed here.
+# own pipeline and publishes to PUBLIC npm with provenance. Manual, last stage,
+# tag-only: reachable only once every earlier gate has passed, so nothing reaches
+# the public mirror that has not been linted, spell-checked, tested, scanned and
+# packed here.
+#
+# The `publish` stage now sits in front of this one, and a pending manual job with
+# `allow_failure: false` holds the pipeline at its stage — so the internal
+# registry is served first and the public release cannot go out ahead of the
+# version we dogfood. That ordering is deliberate; do not move this stage earlier.
 publish-github:
   stage: mirror
   image: alpine/git:latest
