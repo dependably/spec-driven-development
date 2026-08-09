@@ -465,6 +465,21 @@ publish:
     # endpoint that 200s the PUT. The read-back is what proves it is really live.
     - echo "Verifying $PKG is live on the registry…"
     - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.publish"
+    # The read-back above asks for an EXACT version, so it proves the tarball
+    # landed and says nothing about where `latest` points. That distinction is
+    # not academic: this job publishes with no --tag precisely so npm moves
+    # `latest`, and a consumer running `npm i -g @dependably/sdd` resolves that
+    # tag and nothing else. A release that stored the bytes but left `latest`
+    # behind would read as a success here and be invisible to every installer.
+    - |
+      VERSION=$(node -p "require('./package.json').version")
+      LATEST=$(npm view "@dependably/sdd" dist-tags.latest --registry "$NPM_REGISTRY" \
+                 --userconfig "$CI_PROJECT_DIR/.npmrc.publish")
+      if [ "$LATEST" != "$VERSION" ]; then
+        echo "ERROR: published $VERSION but dist-tag latest is '$LATEST' — installers would not get this release." >&2
+        exit 1
+      fi
+      echo "✓ dist-tag latest -> $LATEST"
     - echo "✓ $PKG published and verified on $NPM_REGISTRY"
   after_script:
     - rm -f "$CI_PROJECT_DIR/.npmrc.publish"

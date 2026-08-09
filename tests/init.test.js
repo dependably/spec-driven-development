@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +44,7 @@ test('init configures a repo and re-running changes nothing', () => {
 
   const first = sdd(ARGS, dir);
   assert.equal(first.code, 0, first.stderr);
-  assert.ok(existsSync(join(dir, 'sdd.config.yml')));
+  assert.ok(existsSync(join(dir, '.sddconfig')));
   assert.match(readFileSync(join(dir, '.gitignore'), 'utf8'), /^\.sdd\/$/m);
 
   const afterFirst = readFileSync(join(dir, 'CLAUDE.md'), 'utf8');
@@ -63,7 +63,7 @@ test('--check reports drift and writes nothing', () => {
   const dir = scratch();
   const result = sdd([...ARGS, '--check'], dir);
   assert.equal(result.code, 1);
-  assert.equal(existsSync(join(dir, 'sdd.config.yml')), false);
+  assert.equal(existsSync(join(dir, '.sddconfig')), false);
   assert.equal(existsSync(join(dir, 'CLAUDE.md')), false);
   assert.equal(existsSync(join(dir, '.gitignore')), false);
 });
@@ -103,15 +103,15 @@ test('--no-claude-md leaves CLAUDE.md absent', () => {
 test('an existing config is kept unless --force', () => {
   const dir = scratch();
   assert.equal(sdd(ARGS, dir).code, 0);
-  const hand = readFileSync(join(dir, 'sdd.config.yml'), 'utf8').replace(
+  const hand = readFileSync(join(dir, '.sddconfig'), 'utf8').replace(
     'mcp_server: spec-rag',
     'mcp_server: hand-edited'
   );
-  writeFileSync(join(dir, 'sdd.config.yml'), hand);
+  writeFileSync(join(dir, '.sddconfig'), hand);
   assert.equal(sdd([...ARGS, '--mcp-server', 'other'], dir).code, 0);
-  assert.equal(readFileSync(join(dir, 'sdd.config.yml'), 'utf8'), hand);
+  assert.equal(readFileSync(join(dir, '.sddconfig'), 'utf8'), hand);
   assert.equal(sdd([...ARGS, '--mcp-server', 'other', '--force'], dir).code, 0);
-  assert.match(readFileSync(join(dir, 'sdd.config.yml'), 'utf8'), /mcp_server: other/);
+  assert.match(readFileSync(join(dir, '.sddconfig'), 'utf8'), /mcp_server: other/);
 });
 
 test('.gitignore gains the entry once, never twice', () => {
@@ -154,7 +154,7 @@ test('doctor fails on a missing config and reports the rest as NO SIGNAL', () =>
   const dir = scratch();
   const result = sdd(['doctor'], dir);
   assert.equal(result.code, 1);
-  assert.match(result.stdout, /FAIL\s+sdd\.config\.yml/);
+  assert.match(result.stdout, /FAIL\s+\.sddconfig/);
   assert.match(result.stdout, /NO SIGNAL RAG endpoint reachable/);
   // A check that could not run must never be counted as a pass.
   assert.doesNotMatch(result.stdout, /PASS\s+RAG/);
@@ -179,4 +179,81 @@ test('the spec-repo scaffold either copies the template or says it is missing', 
     assert.equal(result.code, 2);
     assert.match(result.stderr, /ships no spec-repo template/);
   }
+});
+
+// --- the version stamp -------------------------------------------------------
+//
+// `doctor` names `sdd update` as the way to record the CLI version, so the
+// command has to actually be able to do it. The surgical part is what matters:
+// a repo's config carries hand-written comments explaining its own endpoint
+// choice, and a version stamp is not a reason to rewrite someone's prose.
+
+test('update stamps sdd_version into a config that has none, changing nothing else', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+
+  // A config written before versions were stamped, with a hand-edited comment.
+  const stamped = readFileSync(join(dir, '.sddconfig'), 'utf8');
+  const legacy = stamped
+    .replace(/^sdd_version:.*\n?/m, '')
+    .replace('# Where the query API is.', '# Personal mirror on this machine.');
+  writeFileSync(join(dir, '.sddconfig'), legacy);
+
+  assert.equal(sdd(['update'], dir).code, 0);
+  const after = readFileSync(join(dir, '.sddconfig'), 'utf8');
+
+  const version = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version;
+  assert.match(after, new RegExp(`^sdd_version: ${version.replace(/\./g, '\\.')}$`, 'm'));
+  // Every other byte survives — including the comment we hand-edited.
+  assert.equal(after.replace(/^sdd_version:.*\n?/m, ''), legacy);
+  assert.match(after, /# Personal mirror on this machine\./);
+});
+
+test('update replaces a stale sdd_version rather than appending a second one', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  const path = join(dir, '.sddconfig');
+  writeFileSync(path, readFileSync(path, 'utf8').replace(/^sdd_version:.*$/m, 'sdd_version: 0.0.1'));
+
+  assert.equal(sdd(['update'], dir).code, 0);
+  const after = readFileSync(path, 'utf8');
+  assert.equal(after.match(/^sdd_version:/gm).length, 1);
+  assert.doesNotMatch(after, /0\.0\.1/);
+});
+
+test('update --check reports a missing stamp and writes nothing', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  const path = join(dir, '.sddconfig');
+  const before = readFileSync(path, 'utf8').replace(/^sdd_version:.*\n?/m, '');
+  writeFileSync(path, before);
+
+  const result = sdd(['update', '--check'], dir);
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /drift.*sdd_version/);
+  assert.equal(readFileSync(path, 'utf8'), before);
+});
+
+// --- the 0.2.0 rename --------------------------------------------------------
+//
+// Hard break: the old name is not read. It is detected only so the refusal
+// names the real cause — "run `sdd init`" would send someone to re-answer
+// questions they already answered, and init against a config it cannot see is
+// exactly how a correct endpoint gets replaced by a default.
+
+test('a repo still on sdd.config.yml is refused by name, not silently reconfigured', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  const config = readFileSync(join(dir, '.sddconfig'), 'utf8');
+  writeFileSync(join(dir, 'sdd.config.yml'), config);
+  rmSync(join(dir, '.sddconfig'));
+
+  for (const argv of [ARGS, ['update'], ['doctor']]) {
+    const result = sdd(argv, dir);
+    assert.notEqual(result.code, 0, `${argv[0]} should refuse`);
+    assert.match(result.stdout + result.stderr, /git mv sdd\.config\.yml \.sddconfig/);
+  }
+  // Refused means refused: no second config was invented beside the old one.
+  assert.equal(existsSync(join(dir, '.sddconfig')), false);
+  assert.equal(readFileSync(join(dir, 'sdd.config.yml'), 'utf8'), config);
 });

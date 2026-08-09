@@ -61,7 +61,7 @@ ingest image builds against a pinned CLI and the spec-repo CI job runs a pinned
 the character cap — are versioned. A global `sdd` is the one link in that chain
 that floats.
 
-So `sdd init` records the version that configured the repo in `sdd.config.yml`,
+So `sdd init` records the version that configured the repo in `.sddconfig`,
 and `sdd doctor` fails when the CLI you are running disagrees:
 
 ```
@@ -78,7 +78,7 @@ npx @dependably/sdd@0.1.0 init
 ```
 
 `sdd init` asks one question — connect to an existing RAG, or stand one up? —
-then writes `sdd.config.yml`, renders the skills, gitignores `.sdd/`, adds a
+then writes `.sddconfig`, renders the skills, gitignores `.sdd/`, adds a
 marker-delimited block to `CLAUDE.md`, and runs the preflight.
 
 Every prompt has a flag, so adopting the sixth repo costs a command rather than
@@ -94,7 +94,7 @@ sdd init --rag-endpoint http://rag.internal:8080/mcp \
 `sdd init --check` verifies without writing, which gives CI a way to assert a
 repo is still configured.
 
-**`sdd.config.yml` holds no credentials.** It is committed. The RAG bearer token
+**`.sddconfig` holds no credentials.** It is committed. The RAG bearer token
 lives in the MCP registration; forge credentials belong to the forge MCP. `sdd`
 never collects, stores, or repairs a forge credential — it reports what is
 missing and points at `claude mcp`.

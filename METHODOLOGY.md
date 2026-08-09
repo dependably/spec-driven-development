@@ -152,7 +152,7 @@ split falls where it does.
 
 ### 4.0 Setup — `sdd init` and `sdd doctor` (CLI)
 
-Every skill refuses to run without `sdd.config.yml`, so something has to write
+Every skill refuses to run without `.sddconfig`, so something has to write
 it — and, more importantly, has to prove the chain it describes actually works.
 
 `sdd init` writes the config, renders the skills, adds the `CLAUDE.md` block,
@@ -163,7 +163,7 @@ index, and an MCP whose URL disagrees with `rag.endpoint`.
 
 Neither collects, stores, or repairs **forge** credentials. They report absence
 and point at `claude mcp`; the forge is the user's relationship, not this
-methodology's. Neither writes a token into `sdd.config.yml`, which is committed.
+methodology's. Neither writes a token into `.sddconfig`, which is committed.
 Neither stands up the RAG stack — that is `sdd-rag-init` (§4.4), which verifies
 index counts in a way setup deliberately doesn't duplicate.
 
@@ -573,7 +573,7 @@ team deployment.
 ## 10. Configuration convention
 
 Each source repo using this methodology carries a committed
-`sdd.config.yml` at its root, written and verified by `sdd-init` (§4.0):
+`.sddconfig` at its root, written and verified by `sdd-init` (§4.0):
 
 ```yaml
 rag:
@@ -603,7 +603,7 @@ Three properties are load-bearing:
   something to compare against.
 
 The gitignored working state lives under `.sdd/` (spec working file,
-scratch). Skills read `sdd.config.yml` first and fail with a clear message
+scratch). Skills read `.sddconfig` first and fail with a clear message
 if it's missing — they never guess endpoints.
 
 ## 11. Packaging and distribution
@@ -628,7 +628,7 @@ we should not have been solving it ourselves.
 Four rules follow:
 
 1. **One prefix.** Every skill is `sdd-*`, the CLI is `sdd`, the config is
-   `sdd.config.yml` (§10), and gitignored working state is `.sdd/` (§8). A
+   `.sddconfig` (§10), and gitignored working state is `.sdd/` (§8). A
    developer scanning their tree can tell at a glance what came from here.
 2. **One unit of installation.** `npm install -g @dependably/sdd` brings the
    commands and the templates together. There is no supported state where a

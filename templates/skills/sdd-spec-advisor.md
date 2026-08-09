@@ -17,10 +17,10 @@ ticket did, and the standing spec is amended so it stays true.
 
 ## Setup (every invocation)
 
-1. Read `sdd.config.yml` at the repo root. If missing, stop and tell the
+1. Read `.sddconfig` at the repo root. If missing, stop and tell the
    user this repo isn't configured for spec-driven development — do not
    guess endpoints. The template to start from is
-   `{{SDD_ROOT}}/templates/sdd.config.yml`.
+   `{{SDD_ROOT}}/templates/.sddconfig`.
 2. Read `scm.type` from the config and confirm that forge's MCP is available —
    GitLab's for `gitlab`, GitHub's for `github`. Fall back to the matching CLI
    (`glab` / `gh`); if neither works, stop and say so. Terminology follows the

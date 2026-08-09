@@ -26,7 +26,7 @@ const BLOCK = renderBlock(CONFIG, '1.2.3');
 
 test('the block names the spec repo, the config file and both rules', () => {
   assert.match(BLOCK, /group\/project\.spec\.git/);
-  assert.match(BLOCK, /sdd\.config\.yml/);
+  assert.match(BLOCK, /\.sddconfig/);
   assert.match(BLOCK, /spec review before opening an MR/i);
   assert.match(BLOCK, /source_refs/);
 });

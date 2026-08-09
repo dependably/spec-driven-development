@@ -11,7 +11,7 @@ import { packageVersion } from '../paths.js';
  * - Two different failures never share a message. An unreachable endpoint and a
  *   rejected token have completely different fixes, and today they are
  *   indistinguishable to anyone reading "the RAG isn't working".
- * - The endpoint recorded in `sdd.config.yml` and the URL inside the MCP
+ * - The endpoint recorded in `.sddconfig` and the URL inside the MCP
  *   registration are independent copies of the same fact. If they disagree you
  *   query one index while every skill reasons about another — which is silent,
  *   and is the check nothing else performs.
@@ -138,14 +138,14 @@ async function runChecks(repo: string): Promise<Check[]> {
     config = readConfig(repo);
     checks.push({
       status: 'PASS',
-      label: 'sdd.config.yml',
+      label: '.sddconfig',
       detail: `endpoint ${config.rag.endpoint}, mcp ${config.rag.mcp_server}, ${config.scm.type} ${config.scm.project}`
     });
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
     checks.push({
       status: 'FAIL',
-      label: 'sdd.config.yml',
+      label: '.sddconfig',
       detail: e.message,
       next: 'sdd init'
     });
@@ -291,7 +291,7 @@ async function runChecks(repo: string): Promise<Check[]> {
         checks.push({
           status: 'FAIL',
           label: 'MCP URL agrees with rag.endpoint',
-          detail: `the MCP server points at ${registration.url} but sdd.config.yml says ${config.rag.endpoint} — queries go to the first while every skill reasons about the second`,
+          detail: `the MCP server points at ${registration.url} but .sddconfig says ${config.rag.endpoint} — queries go to the first while every skill reasons about the second`,
           next: `re-point one of them: edit rag.endpoint, or re-register ${config.rag.mcp_server}`
         });
       }
@@ -320,7 +320,7 @@ function checkVersion(config: SddConfig): Check {
     return {
       status: 'NO SIGNAL',
       label: 'CLI version matches the config',
-      detail: `running ${running}; sdd.config.yml records none (written before versions were stamped)`,
+      detail: `running ${running}; .sddconfig records none (written before versions were stamped)`,
       next: 'run `sdd update` to record the version this repo is configured against'
     };
   }

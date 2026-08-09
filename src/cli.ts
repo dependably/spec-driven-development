@@ -31,7 +31,7 @@ init options:
   --spec-repo-scaffold <dir>  create a new spec repo from the template, then stop
   --no-claude-md              leave CLAUDE.md alone
   --remove                    strip the CLAUDE.md block and its separator
-  --force                     rewrite an existing sdd.config.yml
+  --force                     rewrite an existing .sddconfig
   --yes                       take detected defaults without prompting
 
 Options:

@@ -39,7 +39,7 @@ claude mcp add --transport http spec-rag http://<host>:8080/mcp \
   -H "Authorization: Bearer <token>"
 ```
 
-and set `rag.endpoint` in each source repo's `sdd.config.yml`.
+and set `rag.endpoint` in each source repo's `.sddconfig`.
 
 ## Re-ingest (new specs landed in spec-repo)
 
@@ -124,7 +124,7 @@ docker compose --profile ollama up -d
 docker compose run --rm ingest                # re-run whenever you want to catch up
 ```
 
-Point your local `sdd.config.yml` at `http://localhost:8080/mcp`. A mirror
+Point your local `.sddconfig` at `http://localhost:8080/mcp`. A mirror
 is a read cache: never a write-back target, never audited by `sdd-housekeeping`.
 
 ## MCP tools exposed

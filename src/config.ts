@@ -1,5 +1,5 @@
 /**
- * `sdd.config.yml` — the one committed file that tells every skill and command
+ * `.sddconfig` — the one committed file that tells every skill and command
  * where this repo's RAG, forge and spec repo are.
  *
  * The rendered file carries its comments with it: this file is read by humans
@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 import { parse as parseYaml } from 'yaml';
 
-export const CONFIG_FILENAME = 'sdd.config.yml';
+export const CONFIG_FILENAME = '.sddconfig';
 
 export interface SddConfig {
   rag: {
@@ -176,10 +176,51 @@ export function parseConfig(text: string): SddConfig {
   };
 }
 
+/**
+ * The pre-0.2.0 name. Not read — a repo holding it is refused exactly as if it
+ * held nothing. It is detected only so the refusal can name the real cause:
+ * "run `sdd init`" would send someone to re-answer questions they have already
+ * answered, and re-running init against a repo whose config it cannot see is
+ * how a correct endpoint gets replaced by a default.
+ */
+export const LEGACY_CONFIG_FILENAME = 'sdd.config.yml';
+
 export function readConfig(repo: string): SddConfig {
   const path = configPath(repo);
   if (!existsSync(path)) {
+    const legacy = join(repo, LEGACY_CONFIG_FILENAME);
+    if (existsSync(legacy)) {
+      throw new ConfigError(
+        `found ${LEGACY_CONFIG_FILENAME} at ${legacy}, but this version reads ${CONFIG_FILENAME} — ` +
+          `run \`git mv ${LEGACY_CONFIG_FILENAME} ${CONFIG_FILENAME}\` (the contents are unchanged)`
+      );
+    }
     throw new ConfigError(`no ${CONFIG_FILENAME} at ${path} — run \`sdd init\` in this repo`);
   }
   return parseConfig(readFileSync(path, 'utf8'));
+}
+
+/**
+ * Rewrite just the `sdd_version:` key, leaving every other byte alone.
+ *
+ * Deliberately not a `renderConfig()` round-trip. This file is committed and
+ * hand-edited — a repo's copy carries comments explaining *its* endpoint choice
+ * ("personal mirror on this machine"), and re-rendering would silently replace
+ * them with the generic template text. A version stamp is not a reason to
+ * rewrite someone's prose.
+ *
+ * The key is matched only at column 0, so an indented `sdd_version:` nested
+ * under another section, or one mentioned inside a `#` comment, is left as-is
+ * rather than being mistaken for the real one.
+ */
+export function stampVersionText(text: string, version: string): string {
+  const line = `sdd_version: ${scalar(version)}`;
+  const existing = /^sdd_version:[ \t]*.*$/m;
+  if (existing.test(text)) return text.replace(existing, line);
+  // Appended with no blank-line separator, so stamping a freshly rendered config
+  // reproduces `renderConfig`'s own layout byte for byte — there, the key sits
+  // directly under the comment block that explains it. It also keeps the
+  // promise this function exists for: the only new bytes are the key itself.
+  const prefix = text === '' || text.endsWith('\n') ? '' : '\n';
+  return `${text}${prefix}${line}\n`;
 }
