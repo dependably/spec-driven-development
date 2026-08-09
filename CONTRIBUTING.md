@@ -88,7 +88,7 @@ npm install @dependably/sdd@dev --registry https://dependably.northwardlabs.ca/n
 | `REGISTRY_KEY` | unprotected, masked | **Read only.** Restoring dependencies. Unprotected so MR pipelines resolve through the private feed — which means every MR can read it |
 | `REGISTRY_PUBLISH_KEY` | **protected**, masked | **Publish only.** Deliberately a different token: reusing the restore key would give publish rights on our own registry to anyone who can open a merge request, and registry versions are immutable |
 | `dependencyTrack_url` / `dependencyTrack_token` | protected | SBOM upload |
-| `SONAR_HOST_URL` / `SONAR_TOKEN` / `SONAR_PROJECT_KEY` | protected | SonarQube (default branch only) |
+| `SONAR_HOST_URL` / `SONAR_TOKEN` | protected | SonarQube (default branch only). The job's rule requires `SONAR_TOKEN`, so an unset token means the scan silently does not run at all — no job appears in the pipeline. The project key is **not** a variable; it lives in `sonar-project.properties` |
 | `GITHUB_MIRROR_TOKEN` / `GITHUB_MIRROR_REPO` | protected | Pushing to the public GitHub mirror |
 
 `v*` must be in **Protected Tags**. GitLab exposes a protected variable only on a
