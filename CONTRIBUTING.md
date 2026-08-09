@@ -53,10 +53,48 @@ npm run build         # tsc -> dist/ (prebuild wipes dist/)
 
 ## Pull requests
 
-1. Branch off `main` (`fix/…`, `feat/…`, `chore/…`).
+1. Branch off `main` (`fix/…`, `feat/…`, `chore/…`). `main` is protected — every
+   change lands through a merge request, including a version bump.
 2. Keep the change focused; include tests and a clear description.
 3. Ensure lint + build + tests are green. CI runs the same gate plus a secret
    scan and a Node matrix (22, 24).
+
+## Releases and registries
+
+The package goes to two registries, and they are not interchangeable:
+
+| Registry | What lands there | Published by |
+|---|---|---|
+| `dependably.northwardlabs.ca` | Our own instance, dogfooded — the release under `latest`, plus `<version>-dev.<pipeline-iid>.<sha>` builds under the `dev` dist-tag | GitLab CI (`publish`, `publish-dev`) |
+| `npmjs.org` | The public release, with provenance | The GitHub mirror's workflow |
+
+Releases are tag-driven: merge the version bump, then push `vX.Y.Z` on `main`.
+Both publish jobs and the mirror job appear as manual gates on that tag's
+pipeline, in that order — the internal registry is served before the public one.
+
+Install an internal build deliberately:
+
+```bash
+npm install @dependably/sdd@dev --registry https://dependably.northwardlabs.ca/npm/
+```
+
+`latest` is never moved by a `dev` publish, so a plain install cannot pick one up.
+
+### CI/CD variables
+
+| Variable | Scope | Used for |
+|---|---|---|
+| `REGISTRY_URL` | unprotected | Instance base URL; the npm registry is `$REGISTRY_URL/npm/` |
+| `REGISTRY_KEY` | unprotected, masked | **Read only.** Restoring dependencies. Unprotected so MR pipelines resolve through the private feed — which means every MR can read it |
+| `REGISTRY_PUBLISH_KEY` | **protected**, masked | **Publish only.** Deliberately a different token: reusing the restore key would give publish rights on our own registry to anyone who can open a merge request, and registry versions are immutable |
+| `dependencyTrack_url` / `dependencyTrack_token` | protected | SBOM upload |
+| `SONAR_HOST_URL` / `SONAR_TOKEN` / `SONAR_PROJECT_KEY` | protected | SonarQube (default branch only) |
+| `GITHUB_MIRROR_TOKEN` / `GITHUB_MIRROR_REPO` | protected | Pushing to the public GitHub mirror |
+
+`v*` must be in **Protected Tags**. GitLab exposes a protected variable only on a
+protected branch or protected tag, so an unprotected release tag runs `publish`
+without `REGISTRY_PUBLISH_KEY` in scope and the job refuses rather than
+publishing unauthenticated.
 
 ## Reporting security issues
 
