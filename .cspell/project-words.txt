@@ -1,0 +1,89 @@
+# Project vocabulary — correct words a general dictionary does not carry.
+# Add a term here only when it is genuinely correct; a typo added to this file
+# is a typo the spell checker will defend forever.
+
+# the product and its parts
+dependably
+moonlitlabs
+graphrag
+qdrant
+neo4j
+ollama
+sonarqube
+cyclonedx
+trufflehog
+sigstore
+slsa
+attestations
+
+# spec-format vocabulary
+adr
+adrs
+frontmatter
+taxonomies
+supersede
+supersedes
+superseded
+superseding
+unamended
+reindex
+reingest
+backfill
+backfilled
+backfilling
+
+# packaging / tooling
+npmjs
+lockfile
+lockfiles
+devdependency
+devdependencies
+tsconfig
+eslint
+cspell
+codespell
+npx
+pipx
+uvx
+esbuild
+tsup
+vitest
+nodenext
+esnext
+subagent
+subagents
+
+# protocol / ecosystem names
+purl
+purls
+pypi
+nuget
+apk
+oci
+repodata
+nupkgs
+scp
+oauth
+keycloak
+idp
+saml
+oidc
+mfa
+totp
+bcrypt
+jwt
+jti
+iid
+iids
+
+# module names
+claudemd
+
+# terms of art this methodology uses repeatedly
+ticketless
+reconstructability
+
+# proper nouns and package identifiers
+Hiland
+nomic
+libxmljs

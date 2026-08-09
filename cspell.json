@@ -1,0 +1,29 @@
+{
+  "version": "0.2",
+  "language": "en-GB,en",
+  "//": "en-GB first: the prose here uses British spellings (behaviour, normalise). en is kept so US spellings in quoted upstream material and dependency names still pass.",
+  "dictionaryDefinitions": [
+    {
+      "name": "sdd-terms",
+      "path": "./.cspell/project-words.txt",
+      "addWords": true,
+      "description": "Domain vocabulary: tools, protocols, and identifiers that are correct but not in any general dictionary."
+    }
+  ],
+  "dictionaries": ["sdd-terms", "typescript", "node", "npm", "softwareTerms", "bash"],
+  "ignorePaths": [
+    "node_modules/**",
+    "dist/**",
+    "package-lock.json",
+    "sbom*.json",
+    ".git/**",
+    "coverage/**"
+  ],
+  "ignoreRegExpList": [
+    "/[0-9a-f]{40}/",
+    "/sha256:[0-9a-f]{64}/",
+    "/https?:\\/\\/[^\\s)\"'`]+/",
+    "/`[^`\\n]+`/"
+  ],
+  "//ignoreRegExpList": "SHA pins, digests and URLs are identifiers, not prose. Inline `code` spans are excluded because they name real symbols (BlobKeys, purlName, tver) that would otherwise each need a dictionary entry."
+}

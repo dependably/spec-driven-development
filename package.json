@@ -1,0 +1,83 @@
+{
+  "name": "@dependably/sdd",
+  "version": "0.1.0",
+  "description": "Spec-driven development on RAG \u2014 scaffold a spec repo, validate its format, generate agent instructions, and keep design intent retrievable.",
+  "keywords": [
+    "spec-driven-development",
+    "specs",
+    "adr",
+    "rag",
+    "graphrag",
+    "agents",
+    "claude-code"
+  ],
+  "author": {
+    "name": "Michael Hiland",
+    "email": "michael@dependably.ca",
+    "url": "https://github.com/dependably"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dependably/sdd.git"
+  },
+  "homepage": "https://github.com/dependably/sdd#readme",
+  "bugs": {
+    "url": "https://github.com/dependably/sdd/issues"
+  },
+  "type": "module",
+  "bin": {
+    "sdd": "dist/cli.js"
+  },
+  "main": "dist/cli.js",
+  "files": [
+    "dist",
+    "templates",
+    "reference",
+    "METHODOLOGY.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "setup:hooks": "git config core.hooksPath .githooks",
+    "prebuild": "rm -rf dist",
+    "build": "node node_modules/typescript/bin/tsc",
+    "dev": "node node_modules/typescript/bin/tsc --watch",
+    "lint": "eslint .",
+    "pretest": "npm run build",
+    "test": "node --test tests/*.test.js",
+    "sbom": "cyclonedx-npm --output-format json --output-file sbom.json",
+    "sbom:prod": "cyclonedx-npm --omit dev --output-format json --output-file sbom-prod.json",
+    "prepublishOnly": "npm run lint && npm test",
+    "spell": "cspell --no-progress --show-suggestions \"**/*.{ts,js,md,yml,yaml,json}\"",
+    "audit:lock": "npm-check audit package-lock.json"
+  },
+  "dependencies": {
+    "yaml": "2.9.0"
+  },
+  "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "5.0.0",
+    "@dependably/npm-check": "1.8.0",
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.0",
+    "cspell": "10.0.1",
+    "eslint": "10.5.0",
+    "globals": "17.6.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.66.0"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "allowScripts": {
+    "libxmljs2": true
+  },
+  "overrides": {
+    "tinyglobby": "0.2.15"
+  }
+}

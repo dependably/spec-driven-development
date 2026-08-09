@@ -1,0 +1,141 @@
+// `sdd doctor` — the checks exist to tell failures apart, so the regression net
+// has to prove the distinctions, not just that the command runs. A 401 reported
+// as "unreachable" sends someone to restart a stack that was never down.
+
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+
+const CLI = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+
+// Answers 200 only for the one token, so "up" and "authorised" stay separable.
+const server = createServer((req, res) => {
+  if (req.headers.authorization !== 'Bearer good-token') {
+    res.writeHead(401);
+    res.end('unauthorized');
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end('{"ok":true}');
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const endpoint = `http://127.0.0.1:${server.address().port}/mcp`;
+after(() => server.close());
+
+/** A stand-in for `claude`, so the registration paths run without touching the
+ *  user's real MCP config. */
+function fakeClaude(dir, lines) {
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const path = join(bin, 'claude');
+  // `printf` only — the child's PATH holds nothing but this shim and node, so a
+  // shim that shelled out to `cat` would fail in a way that looks like a check.
+  const args = lines.map((l) => `'${l}'`).join(' ');
+  writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' ${args}\n`);
+  chmodSync(path, 0o755);
+  return bin;
+}
+
+// Asynchronous on purpose: the probe target is this process's own HTTP server,
+// and a synchronous child would block the event loop that has to answer it.
+async function doctor(dir, { bin } = {}) {
+  const env = { ...process.env };
+  // Only the shim (when given) plus node itself — never the real `claude`.
+  env.PATH = [bin, dirname(process.execPath)].filter(Boolean).join(':');
+  try {
+    const { stdout } = await run(process.execPath, [CLI, 'doctor', '--json', dir], { env });
+    return { code: 0, out: stdout };
+  } catch (e) {
+    return { code: e.code ?? 1, out: e.stdout ?? '' };
+  }
+}
+
+function setup(endpointOverride) {
+  const dir = mkdtempSync(join(tmpdir(), 'sdd-doctor-'));
+  execFileSync(process.execPath, [
+    CLI, 'init', dir,
+    '--rag-endpoint', endpointOverride,
+    '--scm-project', 'g/p',
+    '--spec-repo', 'https://forge.example.com/g/p.spec.git'
+  ], { stdio: 'ignore' });
+  return dir;
+}
+
+const registration = (url, token) => [
+  'spec-rag:',
+  '  Scope: User config',
+  '  Status: Connected',
+  '  Type: http',
+  `  URL: ${url}`,
+  '  Headers:',
+  `    Authorization: Bearer ${token}`
+];
+
+function check(out, label) {
+  return JSON.parse(out).checks.find((c) => c.label === label);
+}
+
+test('a rejected token is reported as unauthorised, never as unreachable', async () => {
+  const dir = setup(endpoint);
+  const { code, out } = await doctor(dir, { bin: fakeClaude(dir, registration(endpoint, 'stale-token')) });
+  assert.equal(code, 1);
+  assert.equal(check(out, 'RAG endpoint reachable').status, 'PASS');
+  const auth = check(out, 'RAG authorisation');
+  assert.equal(auth.status, 'FAIL');
+  assert.match(auth.detail, /401/);
+  assert.match(auth.detail, /not an outage/);
+});
+
+test('an endpoint that never answers is unreachable, and says nothing about auth', async () => {
+  // Port 1 on loopback: nothing listens, and it refuses rather than hanging.
+  const dir = setup('http://127.0.0.1:1/mcp');
+  const { code, out } = await doctor(dir, { bin: fakeClaude(dir, registration('http://127.0.0.1:1/mcp', 'good-token')) });
+  assert.equal(code, 1);
+  assert.equal(check(out, 'RAG endpoint reachable').status, 'FAIL');
+  assert.equal(check(out, 'RAG authorisation').status, 'NO SIGNAL');
+});
+
+test('an MCP server pointing at another index fails on its own line', async () => {
+  const dir = setup(endpoint);
+  const bin = fakeClaude(dir, registration('https://rag.elsewhere.example/mcp', 'good-token'));
+  const { code, out } = await doctor(dir, { bin });
+  assert.equal(code, 1);
+  assert.equal(check(out, 'MCP server registered').status, 'PASS');
+  const agreement = check(out, 'MCP URL agrees with rag.endpoint');
+  assert.equal(agreement.status, 'FAIL');
+  assert.match(agreement.detail, /rag\.elsewhere\.example/);
+});
+
+test('an unregistered server fails, and the URL comparison reports NO SIGNAL', async () => {
+  const dir = setup(endpoint);
+  const bin = fakeClaude(dir, ['No MCP server named spec-rag. Configured servers: other']);
+  const { code, out } = await doctor(dir, { bin });
+  assert.equal(code, 1);
+  assert.equal(check(out, 'MCP server registered').status, 'FAIL');
+  assert.equal(check(out, 'MCP URL agrees with rag.endpoint').status, 'NO SIGNAL');
+});
+
+test('a healthy chain passes every check and exits 0', async () => {
+  const dir = setup(endpoint);
+  const { code, out } = await doctor(dir, { bin: fakeClaude(dir, registration(endpoint, 'good-token')) });
+  assert.equal(code, 0);
+  for (const c of JSON.parse(out).checks) assert.equal(c.status, 'PASS', `${c.label}: ${c.detail}`);
+});
+
+test('without `claude` on PATH the MCP checks are NO SIGNAL, not passes', async () => {
+  const dir = setup(endpoint);
+  const { out } = await doctor(dir);
+  assert.equal(check(out, 'MCP server registered').status, 'NO SIGNAL');
+  assert.equal(check(out, 'MCP URL agrees with rag.endpoint').status, 'NO SIGNAL');
+  // The endpoint demands a token we could not look up — an unproven check, not
+  // a proven failure.
+  assert.equal(check(out, 'RAG authorisation').status, 'NO SIGNAL');
+});

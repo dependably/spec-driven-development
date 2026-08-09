@@ -1,0 +1,6 @@
+{
+  "//": "Shared config for the Dependably tool suite. The lockfile here resolves against the internal registry, which is a deliberate, allowlisted host — not an unknown remote. Without this, `npm-check audit` reports every dependency as an unverified remote resolution.",
+  "common": {
+    "allowedRegistryHosts": ["dependably.northwardlabs.ca"]
+  }
+}

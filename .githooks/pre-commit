@@ -1,0 +1,64 @@
+#!/bin/bash
+
+# Pre-commit hook for @dependably/sdd (tracked; installed by running
+# `npm run setup:hooks`, which points git's core.hooksPath at .githooks/).
+# NOTE: deliberately NOT wired to "prepare" — that runs on every consumer
+# `npm install` of the published package and must never touch their git config.
+# Gates a commit on: ESLint and the TypeScript build (both hard gates), plus a
+# fast test run (advisory only).
+
+echo "🔍 Running pre-commit checks..."
+
+if ! command -v npm &> /dev/null; then
+  echo "❌ npm is not installed"
+  exit 1
+fi
+
+# 1. ESLint — hard gate
+echo "📝 Running ESLint..."
+npm run lint
+if [ $? -ne 0 ]; then
+  echo "❌ ESLint found issues. Fix them before committing."
+  exit 1
+fi
+
+# 2. TypeScript build — hard gate. The published `bin` target is dist/cli.js and
+#    nothing in the publish path re-typechecks, so a type error must never reach
+#    a commit. `npm run build` is `tsc` (prebuild wipes dist/ first).
+echo "🏗️  Building (tsc)..."
+npm run build
+if [ $? -ne 0 ]; then
+  echo "❌ TypeScript build failed. Fix the type errors before committing."
+  exit 1
+fi
+
+# 3. npm-check — hard gate. Dogfood the suite's own supply-chain checker on our
+#    own lockfile, the same pinned version CI runs. Uses the local devDependency
+#    rather than `npx`, so it works offline and cannot silently fetch a different
+#    version. Exit codes are documented: 0 clean, 1 findings, 2 operational error
+#    — only findings block a commit, because a tool that could not run is not
+#    evidence of a problem.
+if [ -f package-lock.json ]; then
+  echo "🔒 Auditing package-lock.json with npm-check..."
+  npm run --silent audit:lock
+  rc=$?
+  if [ $rc -eq 1 ]; then
+    echo "❌ npm-check found lockfile problems. Fix them before committing."
+    exit 1
+  elif [ $rc -ne 0 ]; then
+    echo "⚠️  npm-check could not run (exit $rc). Skipping — CI still gates this."
+  fi
+fi
+
+# 4. Test suite — advisory only (never blocks). `pretest` re-runs the build,
+#    which step 2 has already proven clean, so this is just the assertions.
+echo "⚡ Running tests..."
+npm test
+if [ $? -ne 0 ]; then
+  echo "⚠️  Some tests failed. Review the output above."
+  echo "💡 Run 'npm test' to see the full output."
+  # Don't exit 1 here — allow commit with warning
+fi
+
+echo "✅ Pre-commit checks completed!"
+exit 0

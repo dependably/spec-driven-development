@@ -6,3 +6,20 @@ deploy/.env
 deploy/secrets/
 
 __pycache__/
+
+# npm / build output
+node_modules/
+dist/
+*.log
+
+# build artifacts / registry auth (generated in CI)
+*.tgz
+.npmrc
+
+# SBOM (CycloneDX) — generated in CI, attached to the GitHub Release
+sbom.json
+sbom-prod.json
+
+# editor / OS noise
+.DS_Store
+coverage/

@@ -1,0 +1,22 @@
+# Validate every spec before it reaches the index.
+#
+# The ingest job hard-fails its whole run on one malformed spec, so without this
+# a bad merge takes the corpus offline until someone notices. Here the author
+# sees the error on their own MR, named to the line.
+#
+# The version is pinned. The CLI owns the format rules, so a floating version
+# would let the rules change under an unchanged repo — a spec that passed
+# yesterday failing today with nothing in the diff to explain it. Bump it
+# deliberately, in its own MR.
+
+stages: [validate]
+
+validate-specs:
+  stage: validate
+  image: node:22-alpine
+  script:
+    # every spec parses; edges, supersession, and taxonomy terms all resolve
+    - npx --yes @dependably/sdd@0.1.0 validate . --strict
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
