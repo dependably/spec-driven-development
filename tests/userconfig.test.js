@@ -194,3 +194,35 @@ test('init on a configured repo still sets up a machine that has never seen it',
     'http://fresh.example/mcp'
   );
 });
+
+test('migration re-asks for nothing the file already states', () => {
+  // The failure this guards: migrating re-renders .sddconfig, so every project
+  // value has to come from somewhere. Deriving them instead of reading them
+  // makes a non-interactive migration die on the first one it cannot guess —
+  // observed as `sdd: no spec repo URL` on a repo whose config named it.
+  const dir = scratch();
+  assert.equal(sdd([...ARGS, '--rag-token', 'tok'], dir).code, 0);
+
+  // A pre-0.4.0 file whose project values are NOT derivable: no git remote
+  // here, and a spec-repo URL that does not follow the <repo>.spec convention.
+  writeFileSync(
+    join(dir, '.sddconfig'),
+    'scm:\n  type: gitlab\n  project: deep/nested/group\n' +
+      'spec_repo:\n  url: https://forge.example.com/somewhere/else.git\n' +
+      'rag:\n  endpoint: http://localhost:8180/mcp\n  mcp_server: spec-rag\n'
+  );
+  execFileSync('rm', ['-rf', join(dir, 'xdg')]);
+
+  // No --scm-project, no --spec-repo, no --yes: exactly what a user re-running
+  // `sdd init` after an upgrade types.
+  const result = sdd(['init'], dir);
+  assert.equal(result.code, 0, result.stderr);
+
+  const after = readFileSync(join(dir, '.sddconfig'), 'utf8');
+  assert.match(after, /project: deep\/nested\/group/);
+  assert.match(after, /url: https:\/\/forge\.example\.com\/somewhere\/else\.git/);
+  assert.doesNotMatch(after, /^rag:/m);
+
+  const moved = parseUserConfig(readFileSync(userConfig(dir), 'utf8')).repos['deep/nested/group'];
+  assert.equal(moved.rag_endpoint, 'http://localhost:8180/mcp');
+});

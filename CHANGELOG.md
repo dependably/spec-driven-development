@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-08-09
+
+### Fixed
+- **Migrating a correctly-configured repo to 0.4.0 failed on values the file already stated.** Found by running the migration against the first real repo rather than a fixture: `sdd init` died with `no spec repo URL` on a `.sddconfig` that named its spec repo two lines above the block being migrated. Because migration re-renders the committed file, every project value has to be supplied from somewhere — and `resolveConfig` derived them (git remote, `<repo>.spec` convention) instead of reading the file it was rewriting. Interactively that meant re-answering questions already answered; non-interactively it was a hard stop on the first value that could not be guessed, which is any repo with no `origin`, a nested group path, or a spec repo that deliberately does not follow the naming convention. The existing config is now the source of those answers, with derivation left as the fallback for a repo that has none. The regression test uses a config that cannot be derived at all — no git remote, a nested group, a spec-repo URL off-convention — and was confirmed to fail against 0.4.0 before the fix.
+
 ## [0.4.0] - 2026-08-09
 
 ### Changed

@@ -137,11 +137,20 @@ interface Resolved {
  * The two halves are resolved together because they are answered together —
  * one conversation, split by ownership on the way out rather than asked twice.
  */
-async function resolveConfig(opts: InitOptions, legacy?: LegacyRag): Promise<Resolved> {
+async function resolveConfig(
+  opts: InitOptions,
+  legacy?: LegacyRag,
+  /** The project half already on disk, when there is one. A migration re-renders
+   *  the file, so without this every value it already states would have to be
+   *  supplied again — and a non-interactive run simply fails on the first one it
+   *  cannot derive, which is how migrating a correctly-configured repo ends in
+   *  "no spec repo URL". */
+  known?: SddConfig
+): Promise<Resolved> {
   const remote = parseRemote(gitRemote(opts.repo));
   const interactive = !opts.yes && process.stdin.isTTY === true && process.stdout.isTTY === true;
 
-  const detectedType = remote ? detectScmType(remote.host) : undefined;
+  const detectedType = known?.scm.type ?? (remote ? detectScmType(remote.host) : undefined);
   const scmType =
     opts.scmType ??
     (interactive
@@ -154,7 +163,7 @@ async function resolveConfig(opts: InitOptions, legacy?: LegacyRag): Promise<Res
     );
   }
 
-  let scmProject = opts.scmProject ?? remote?.project;
+  let scmProject = opts.scmProject ?? known?.scm.project ?? remote?.project;
   if (!scmProject && interactive) scmProject = await ask('This repo\'s path on the forge');
   if (!scmProject) {
     throw new InitError(
@@ -162,12 +171,14 @@ async function resolveConfig(opts: InitOptions, legacy?: LegacyRag): Promise<Res
     );
   }
 
-  const suggestion = suggestSpecRepoUrl(remote);
+  // A URL already in the file beats the derived convention: it is what this
+  // project actually uses, and it may deliberately differ from the convention.
+  const suggestion = known?.spec_repo.url ?? suggestSpecRepoUrl(remote);
   let specRepo = opts.specRepo;
   if (!specRepo && interactive) specRepo = await ask('Spec repo git URL', suggestion);
-  // `--yes` may take the derived `<source-repo>.spec` URL because it is derived
-  // from the real remote; with no remote there is nothing to derive and we stop.
-  if (!specRepo && opts.yes) specRepo = suggestion;
+  // Taking it unprompted is safe when it is not a guess: either it came from the
+  // existing file, or `--yes` opted into the derived convention.
+  if (!specRepo && (known !== undefined || opts.yes)) specRepo = suggestion;
   if (!specRepo) {
     throw new InitError(
       'no spec repo URL' +
@@ -314,6 +325,18 @@ export async function init(opts: InitOptions): Promise<number> {
   // from being silently repointed at the localhost default during the move.
   const legacy = exists ? legacyRagBlock(readFileSync(path, 'utf8')) : undefined;
   const migrating = legacy !== undefined && Object.keys(legacy).length > 0;
+  // What the file already states. A migration must not re-derive these: the
+  // committed values ARE the answer, and re-asking turns a mechanical rewrite
+  // into an interrogation that no scripted run can survive.
+  let known: SddConfig | undefined;
+  if (exists) {
+    try {
+      known = readConfig(repo);
+    } catch {
+      // Half-written or unreadable: fall through and resolve from scratch, which
+      // is the only thing left to do and reports its own errors.
+    }
+  }
 
   try {
     if (exists && !opts.force && !migrating) {
@@ -342,7 +365,7 @@ export async function init(opts: InitOptions): Promise<number> {
             'developer config, where it is not committed'
         );
       }
-      const resolved = await resolveConfig({ ...opts, repo }, legacy);
+      const resolved = await resolveConfig({ ...opts, repo }, legacy, known);
       // Stamp the CLI that wrote this, so doctor can catch a developer running
       // a different version from the one the index and CI are pinned to.
       config = { ...resolved.project, sdd_version: packageVersion() };
