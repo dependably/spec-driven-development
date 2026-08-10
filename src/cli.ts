@@ -19,6 +19,7 @@ Usage:
   sdd doctor   [repo] [--json]              prove the chain works, link by link
   sdd update   [repo] [--check]             regenerate agent files after an upgrade
   sdd validate [repo] [--json] [--strict]   check a spec repo's format
+               [--refs [--source <dir>]]    ...and that its refs still resolve in code
   sdd parse    [repo] --json                emit the parsed corpus (used by ingest)
 
 init options:
@@ -151,12 +152,20 @@ async function main(argv: string[]): Promise<number> {
       });
     }
     case 'validate': {
-      const parsed = parseArgs(rest, new Set(['--json', '--strict']), new Set());
+      const parsed = parseArgs(rest, new Set(['--json', '--strict', '--refs']), new Set(['--source']));
       if (typeof parsed === 'string') return usageError(parsed);
+      const source = str(parsed.flags, '--source');
+      // --source without --refs would look like it did something and check
+      // nothing, which is the failure mode this whole command exists to avoid.
+      if (source !== undefined && !parsed.flags.has('--refs')) {
+        return usageError('--source only means something with --refs');
+      }
       return validate({
         repo: parsed.positional[0] ?? '.',
         json: parsed.flags.has('--json'),
-        strict: parsed.flags.has('--strict')
+        strict: parsed.flags.has('--strict'),
+        refs: parsed.flags.has('--refs'),
+        ...(source !== undefined ? { source } : {})
       });
     }
     case 'parse': {
