@@ -23,10 +23,12 @@ Usage:
 
 init options:
   --rag-endpoint <url>        query API endpoint          (default http://localhost:8080/mcp)
+  --rag-token <token>         bearer token for it   (developer config, never committed)
   --mcp-server <name>         MCP server registered against it   (default spec-rag)
   --scm-type <gitlab|github>  forge flavour               (detected from the git remote)
   --scm-project <path>        this repo's path on the forge      (detected)
-  --spec-repo <url>           git URL of the spec repo
+  --spec-repo <url>           git URL of the spec repo            (project config)
+  --spec-repo-url <url>       your clone URL for it, e.g. ssh      (developer config)
   --poll-interval <seconds>   re-index interval, mirrors the deployment (default 3600)
   --spec-repo-scaffold <dir>  create a new spec repo from the template, then stop
   --no-claude-md              leave CLAUDE.md alone
@@ -104,10 +106,12 @@ async function main(argv: string[]): Promise<number> {
         new Set(['--no-claude-md', '--check', '--force', '--remove', '--yes']),
         new Set([
           '--rag-endpoint',
+          '--rag-token',
           '--mcp-server',
           '--scm-type',
           '--scm-project',
           '--spec-repo',
+          '--spec-repo-url',
           '--poll-interval',
           '--spec-repo-scaffold'
         ])
@@ -117,10 +121,12 @@ async function main(argv: string[]): Promise<number> {
       return init({
         repo: parsed.positional[0] ?? '.',
         ragEndpoint: str(flags, '--rag-endpoint'),
+        ragToken: str(flags, '--rag-token'),
         mcpServer: str(flags, '--mcp-server'),
         scmType: str(flags, '--scm-type'),
         scmProject: str(flags, '--scm-project'),
         specRepo: str(flags, '--spec-repo'),
+        specRepoUrl: str(flags, '--spec-repo-url'),
         pollInterval: str(flags, '--poll-interval'),
         scaffold: str(flags, '--spec-repo-scaffold'),
         claudeMd: !flags.has('--no-claude-md'),

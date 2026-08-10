@@ -1,14 +1,20 @@
 /**
- * `.sddconfig` — the one committed file that tells every skill and command
- * where this repo's RAG, forge and spec repo are.
+ * `.sddconfig` — the project half of the configuration.
  *
- * The rendered file carries its comments with it: this file is read by humans
- * far more often than it is read by us, and a bare five-key YAML gives no clue
- * why `mcp_server` is recorded next to `endpoint` (they are independent copies
- * of the same fact, and `sdd doctor` exists to compare them).
+ * What is true of the *project*, and only that: which forge it lives on, which
+ * spec repo documents it, and which CLI version it is pinned to. Identical for
+ * every developer, so it belongs in the diff, in review, and in a public
+ * mirror.
  *
- * No credential ever lands here — the file is committed. The RAG bearer token
- * lives in the MCP server registration only.
+ * The developer half — endpoint, MCP registration, token, clone-URL preference
+ * — lives in `~/.config/sdd/config` (see `userconfig.ts`). It used to live
+ * here, which was wrong in a way that only shows up with a second developer:
+ * `endpoint: http://localhost:8180/mcp` is a fact about one laptop, and it was
+ * committed to a repo that mirrors to public GitHub.
+ *
+ * No credential ever lands in this file. That is not a convention to be relaxed
+ * later — the file is committed and mirrored, so a token here is a published
+ * token.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,14 +25,14 @@ import { parse as parseYaml } from 'yaml';
 export const CONFIG_FILENAME = '.sddconfig';
 
 export interface SddConfig {
-  rag: {
-    endpoint: string;
-    mcp_server: string;
-    poll_interval_seconds: number;
-  };
   scm: {
     /** gitlab | github — anything else is reported as untested, never assumed. */
     type: string;
+    /**
+     * This repo's path on the forge. Doubles as the key its developer settings
+     * are stored under in `~/.config/sdd/config`, which is why it has to be the
+     * stable SCM identity and not anything derived from the local path.
+     */
     project: string;
   };
   spec_repo: {
@@ -43,9 +49,6 @@ export interface SddConfig {
 }
 
 export const CONFIG_DEFAULTS = {
-  endpoint: 'http://localhost:8080/mcp',
-  mcpServer: 'spec-rag',
-  pollIntervalSeconds: 3600,
   scmType: 'gitlab'
 } as const;
 
@@ -67,31 +70,19 @@ function scalar(value: string): string {
 }
 
 export function renderConfig(config: SddConfig): string {
-  return `# Spec-driven development config. Commit this at the root of every source
-# repo that uses the sdd-* skills. The skills read it first and stop with a
-# clear message if it is missing — they never guess endpoints.
+  return `# Spec-driven development — project configuration. Commit this.
 #
-# \`sdd init\` writes this file and \`sdd doctor\` verifies it. Hand-editing is
-# fine; run \`sdd doctor\` afterwards to check the result actually works.
+# Everything here is a fact about the PROJECT and is the same for everyone who
+# works on it, which is what makes the file safe to review, share, and mirror
+# publicly.
 #
-# No credentials live here — this file is committed. The RAG bearer token lives
-# in the MCP server registration; forge credentials are the forge MCP's problem.
-
-rag:
-  # Where the query API is. Team instance by default; a personal mirror is a
-  # localhost override.
-  endpoint: ${scalar(config.rag.endpoint)}
-
-  # Name of the registered MCP server pointing at that endpoint. Recorded so
-  # \`sdd doctor\` can verify the registration exists AND agrees with \`endpoint\` —
-  # otherwise the two are independent copies of the same fact, and a repo can
-  # query the team instance while believing it is on a mirror.
-  mcp_server: ${scalar(config.rag.mcp_server)}
-
-  # How often the ingest-scheduler re-indexes, mirroring INGEST_INTERVAL_SECONDS
-  # in the deployment's .env. The index is eventually consistent with spec-repo;
-  # this is what lets sdd-housekeeping tell normal lag from a stalled refresher.
-  poll_interval_seconds: ${config.rag.poll_interval_seconds}
+# Your own settings — the RAG endpoint you query, the MCP server registered
+# against it, your token, and where you clone the spec repo from — are not
+# project facts and are not in this file. They live in \`~/.config/sdd/config\`,
+# keyed by \`scm.project\` below, written by \`sdd init\` and never committed.
+#
+# No credentials here, ever. This file is committed and mirrored, so a token in
+# it is a published token.
 
 scm:
   # gitlab | github. GitLab is the tested path: skills use this to pick
@@ -100,11 +91,16 @@ scm:
   # quietly behave as if it were GitLab.
   type: ${scalar(config.scm.type)}
 
-  # Path of THIS source repo on the forge.
+  # Path of THIS source repo on the forge. Also the key your developer settings
+  # are filed under in ~/.config/sdd/config, so it must stay the stable SCM
+  # identity — renaming the project on the forge means re-running \`sdd init\`.
   project: ${scalar(config.scm.project)}
 
 spec_repo:
-  # Where finalised specs are committed and what the RAG indexes.
+  # Where finalised specs are committed and what the RAG indexes. The corpus
+  # that documents this project is a project fact; if you need a different
+  # clone URL for it (ssh rather than https), set spec_repo_url in your own
+  # config instead of editing this line.
   url: ${scalar(config.spec_repo.url)}
 
 # The CLI version that last wrote this file. \`sdd doctor\` compares it against
@@ -129,6 +125,45 @@ function section(root: Record<string, unknown>, name: string): Record<string, un
   return value as Record<string, unknown>;
 }
 
+/**
+ * A pre-0.4.0 `rag:` block, if this file still carries one.
+ *
+ * Not an error and not read as configuration: the values in it are correct, they
+ * are simply in the wrong file now. `sdd init` moves them into the developer
+ * config and strips them from here, which is a better answer than refusing —
+ * refusing would strand a repo whose settings are perfectly good.
+ */
+export interface LegacyRag {
+  endpoint?: string;
+  mcp_server?: string;
+  poll_interval_seconds?: number;
+}
+
+export function legacyRagBlock(text: string): LegacyRag | undefined {
+  let doc: unknown;
+  try {
+    doc = parseYaml(text);
+  } catch {
+    return undefined;
+  }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return undefined;
+  const rag = (doc as Record<string, unknown>)['rag'];
+  if (rag === null || typeof rag !== 'object' || Array.isArray(rag)) return undefined;
+  const r = rag as Record<string, unknown>;
+  const str = (k: string): string | undefined =>
+    typeof r[k] === 'string' && (r[k] as string).trim() !== '' ? (r[k] as string).trim() : undefined;
+  const rawInterval = r['poll_interval_seconds'];
+  const interval =
+    rawInterval === undefined || rawInterval === null ? undefined : Number(rawInterval);
+  return {
+    ...(str('endpoint') ? { endpoint: str('endpoint') } : {}),
+    ...(str('mcp_server') ? { mcp_server: str('mcp_server') } : {}),
+    ...(Number.isFinite(interval) && (interval as number) > 0
+      ? { poll_interval_seconds: interval }
+      : {})
+  };
+}
+
 export function parseConfig(text: string): SddConfig {
   let doc: unknown;
   try {
@@ -140,24 +175,10 @@ export function parseConfig(text: string): SddConfig {
     throw new ConfigError(`${CONFIG_FILENAME} is empty or not a YAML mapping`);
   }
   const root = doc as Record<string, unknown>;
-  const rag = section(root, 'rag');
   const scm = section(root, 'scm');
   const specRepo = section(root, 'spec_repo');
 
-  const rawInterval = rag['poll_interval_seconds'];
-  const interval = typeof rawInterval === 'number' ? rawInterval : Number(rawInterval);
-  if (!Number.isFinite(interval) || interval <= 0) {
-    throw new ConfigError(
-      `${CONFIG_FILENAME}: rag.poll_interval_seconds must be a positive number of seconds`
-    );
-  }
-
   return {
-    rag: {
-      endpoint: requireString(rag, 'rag', 'endpoint'),
-      mcp_server: requireString(rag, 'rag', 'mcp_server'),
-      poll_interval_seconds: interval
-    },
     scm: {
       type: requireString(scm, 'scm', 'type'),
       project: requireString(scm, 'scm', 'project')
@@ -204,10 +225,9 @@ export function readConfig(repo: string): SddConfig {
  * Rewrite just the `sdd_version:` key, leaving every other byte alone.
  *
  * Deliberately not a `renderConfig()` round-trip. This file is committed and
- * hand-edited — a repo's copy carries comments explaining *its* endpoint choice
- * ("personal mirror on this machine"), and re-rendering would silently replace
- * them with the generic template text. A version stamp is not a reason to
- * rewrite someone's prose.
+ * hand-edited — a repo's copy carries comments explaining *its* choices — and
+ * re-rendering would silently replace them with the generic template text. A
+ * version stamp is not a reason to rewrite someone's prose.
  *
  * The key is matched only at column 0, so an indented `sdd_version:` nested
  * under another section, or one mentioned inside a `#` comment, is left as-is

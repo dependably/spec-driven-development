@@ -5,6 +5,8 @@
 # the product and its parts
 dependably
 sddconfig
+userconfig
+worktree
 moonlitlabs
 graphrag
 qdrant

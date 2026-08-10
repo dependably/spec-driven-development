@@ -10,9 +10,9 @@ already exists. The spec is your contract; the code is your only output.
 
 ## Setup
 
-1. Read `.sddconfig` at the repo root; stop with a clear message if
-   it's missing (template:
-   `{{SDD_ROOT}}/templates/.sddconfig`).
+1. Read `.sddconfig` at the repo root (project facts) and your own settings in
+   `~/.config/sdd/config` under `repos.<scm.project>`. Stop with a clear
+   message if either is missing — run `sdd init`.
 2. Read `.sdd/spec.md`. If there is no spec, stop — the work item goes
    through `sdd-spec-advisor` first. Do not implement from the raw issue
    description alone.

@@ -11,8 +11,10 @@ worse than one left visible.
 
 ## Setup
 
-1. Read `.sddconfig`; stop with a clear message if missing (template:
-   `{{SDD_ROOT}}/templates/.sddconfig`).
+1. Read `.sddconfig` (project: forge, spec repo) and the developer half in
+   `~/.config/sdd/config` under `repos.<scm.project>` (your endpoint, MCP
+   server, token). Stop with a clear message if either is missing — run
+   `sdd init`, and `sdd doctor` to prove the pair agree.
 2. Pull a fresh clone/update of spec-repo to a scratch location.
 3. Confirm the **team** RAG endpoint is reachable. A personal mirror is
    never the audit target — if the configured endpoint is a localhost

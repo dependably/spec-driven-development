@@ -18,7 +18,8 @@ change is already in. Here it is still a review comment.
 ## Setup
 
 1. Read `.sddconfig` at the repo root; stop with a clear message if missing
-   (`sdd-init` writes it). Use `scm.type` for terminology — MR on GitLab, PR on
+   (`sdd init` writes it, alongside your own settings in
+   `~/.config/sdd/config`). Use `scm.type` for terminology — MR on GitLab, PR on
    GitHub — and to pick which forge MCP to read from. If `scm.type` is anything
    but `gitlab`, say that path is untested rather than assuming it behaves the
    same.

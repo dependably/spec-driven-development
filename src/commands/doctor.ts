@@ -25,6 +25,7 @@ import { ConfigError, SddConfig, readConfig } from '../config.js';
 import { generateAgentFiles } from '../generate.js';
 import { packageVersion } from '../paths.js';
 import { sddIsIgnored } from '../repo.js';
+import { readRepoUserConfig, userConfigIsExposed, userConfigPath } from '../userconfig.js';
 
 type Status = 'PASS' | 'FAIL' | 'NO SIGNAL';
 
@@ -181,6 +182,16 @@ function checkGenerated(repo: string, config: SddConfig): Check {
   };
 }
 
+/** Checks that exist only once there is something to check them against. Named
+ *  in one place so a NO SIGNAL branch can never silently omit one. */
+const DOWNSTREAM_LABELS = [
+  'RAG endpoint reachable',
+  'RAG authorisation',
+  'MCP server registered',
+  'MCP URL agrees with your endpoint',
+  'MCP token agrees with your stored one'
+];
+
 async function runChecks(repo: string): Promise<Check[]> {
   const checks: Check[] = [];
 
@@ -190,45 +201,83 @@ async function runChecks(repo: string): Promise<Check[]> {
     checks.push({
       status: 'PASS',
       label: '.sddconfig',
-      detail: `endpoint ${config.rag.endpoint}, mcp ${config.rag.mcp_server}, ${config.scm.type} ${config.scm.project}`
+      detail: `${config.scm.type} ${config.scm.project}, specs in ${config.spec_repo.url}`
     });
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
-    checks.push({
-      status: 'FAIL',
-      label: '.sddconfig',
-      detail: e.message,
-      next: 'sdd init'
-    });
+    checks.push({ status: 'FAIL', label: '.sddconfig', detail: e.message, next: 'sdd init' });
     // Everything downstream reads this file. Reporting those as failures would
     // invent evidence we do not have.
     for (const label of [
-      'RAG endpoint reachable',
-      'RAG authorisation',
-      'MCP server registered',
-      'MCP URL agrees with rag.endpoint',
+      'developer config',
+      ...DOWNSTREAM_LABELS,
       'generated skills and CLAUDE.md block'
     ]) {
-      checks.push({ status: 'NO SIGNAL', label, detail: 'no config to check against' });
+      checks.push({ status: 'NO SIGNAL', label, detail: 'no project config to check against' });
     }
     checks.push(checkGitignore(repo));
     return checks;
   }
 
-  const registration = readRegistration(config.rag.mcp_server);
-  // The bearer token lives only in the MCP registration — never in the committed
-  // config — so an authenticated probe is possible only when we can read it back.
-  const token = registration.kind === 'found' ? registration.token : undefined;
-  // Whether a token *exists* is a different fact from whether we could look:
-  // "no token is registered" is a failure, "we could not read the registration"
-  // is not, and collapsing them would report a healthy repo as broken.
-  const tokenKnown: 'yes' | 'none' | 'unknown' =
-    token !== undefined
-      ? 'yes'
-      : registration.kind === 'found' || registration.kind === 'missing'
-        ? 'none'
-        : 'unknown';
-  const probe = await probeEndpoint(config.rag.endpoint, token);
+  // The developer half. Its absence is the normal state of a fresh clone on a
+  // machine that has never been set up for this repo, and it is a hard failure
+  // rather than a default: guessing an endpoint produces a repo that looks
+  // configured and retrieves nothing.
+  let dev;
+  try {
+    dev = readRepoUserConfig(config.scm.project);
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    checks.push({
+      status: 'FAIL',
+      label: 'developer config',
+      detail: e.message,
+      next: `fix ${userConfigPath()} by hand, or re-run \`sdd init\``
+    });
+    for (const label of DOWNSTREAM_LABELS) {
+      checks.push({ status: 'NO SIGNAL', label, detail: 'developer config is unreadable' });
+    }
+    checks.push(checkGitignore(repo));
+    checks.push(checkGenerated(repo, config));
+    checks.push(checkVersion(config));
+    return checks;
+  }
+
+  if (dev === undefined) {
+    checks.push({
+      status: 'FAIL',
+      label: 'developer config',
+      detail: `no entry for ${config.scm.project} in ${userConfigPath()} — this machine has never been set up for this repo, so nothing knows which index to query`,
+      next: 'sdd init'
+    });
+    for (const label of DOWNSTREAM_LABELS) {
+      checks.push({ status: 'NO SIGNAL', label, detail: 'no developer config for this repo' });
+    }
+    checks.push(checkGitignore(repo));
+    checks.push(checkGenerated(repo, config));
+    checks.push(checkVersion(config));
+    return checks;
+  }
+
+  // A token is the one thing here worth leaking, and the file mode is the only
+  // thing protecting it — reported on the same line that confirms it is stored.
+  const exposed = dev.token !== undefined && userConfigIsExposed();
+  checks.push({
+    status: exposed ? 'FAIL' : 'PASS',
+    label: 'developer config',
+    detail:
+      `${config.scm.project} -> ${dev.rag_endpoint}, mcp ${dev.mcp_server}, ` +
+      (dev.token ? 'token stored' : 'no token') +
+      (exposed ? ` — but ${userConfigPath()} is readable by other users` : ''),
+    ...(exposed ? { next: `chmod 600 ${userConfigPath()}` } : {})
+  });
+
+  const registration = readRegistration(dev.mcp_server);
+  // sdd owns the token now, so the probe uses ours rather than borrowing the
+  // agent's. That is what makes the two comparable at all — see the drift check
+  // below.
+  const token = dev.token;
+  const probe = await probeEndpoint(dev.rag_endpoint, token);
 
   if (probe.kind === 'status') {
     checks.push({
@@ -240,8 +289,8 @@ async function runChecks(repo: string): Promise<Check[]> {
     checks.push({
       status: 'FAIL',
       label: 'RAG endpoint reachable',
-      detail: `${config.rag.endpoint}: ${probe.message}`,
-      next: 'start the stack (`docker compose up -d`) or fix rag.endpoint'
+      detail: `${dev.rag_endpoint}: ${probe.message}`,
+      next: 'start the stack (`docker compose up -d`) or fix rag_endpoint in your developer config'
     });
   }
 
@@ -251,34 +300,37 @@ async function runChecks(repo: string): Promise<Check[]> {
       label: 'RAG authorisation',
       detail: 'the endpoint never answered, so nothing can be said about the token'
     });
-  } else if ((probe.status === 401 || probe.status === 403) && tokenKnown === 'unknown') {
-    checks.push({
-      status: 'NO SIGNAL',
-      label: 'RAG authorisation',
-      detail: `HTTP ${probe.status} — the endpoint requires a bearer token, and the '${config.rag.mcp_server}' registration holding it could not be read`
-    });
   } else if (probe.status === 401 || probe.status === 403) {
     checks.push({
       status: 'FAIL',
       label: 'RAG authorisation',
       detail: probe.authenticated
-        ? `HTTP ${probe.status} — the token in the '${config.rag.mcp_server}' registration was rejected. The endpoint is up; this is an auth failure, not an outage`
-        : `HTTP ${probe.status} — the endpoint requires a bearer token and none is registered under '${config.rag.mcp_server}'`,
-      next: `claude mcp remove ${config.rag.mcp_server} && claude mcp add --transport http ${config.rag.mcp_server} ${config.rag.endpoint} -H "Authorization: Bearer <token>"`
+        ? `HTTP ${probe.status} — your stored token was rejected. The endpoint is up; this is an auth failure, not an outage`
+        : `HTTP ${probe.status} — the endpoint requires a bearer token and none is stored for ${config.scm.project}`,
+      next: 'sdd init  (re-enter the token; it is stored 0600, never committed)'
     });
   } else if (!probe.authenticated) {
     checks.push({
       status: 'NO SIGNAL',
       label: 'RAG authorisation',
-      detail: `HTTP ${probe.status} to an unauthenticated probe — no token was available to test, so this is not proof the token works`
+      detail: `HTTP ${probe.status} to an unauthenticated probe — no token is stored, so this is not proof the endpoint is open to you`
     });
   } else {
     checks.push({
       status: 'PASS',
       label: 'RAG authorisation',
-      detail: `HTTP ${probe.status} with the registered token — not an auth rejection`
+      detail: `HTTP ${probe.status} with your stored token — not an auth rejection`
     });
   }
+
+  const noRegistration = (why: string): void => {
+    checks.push({ status: 'NO SIGNAL', label: 'MCP URL agrees with your endpoint', detail: why });
+    checks.push({
+      status: 'NO SIGNAL',
+      label: 'MCP token agrees with your stored one',
+      detail: why
+    });
+  };
 
   switch (registration.kind) {
     case 'no-cli':
@@ -287,64 +339,92 @@ async function runChecks(repo: string): Promise<Check[]> {
         label: 'MCP server registered',
         detail: '`claude` is not on PATH, so the registration could not be read'
       });
-      checks.push({
-        status: 'NO SIGNAL',
-        label: 'MCP URL agrees with rag.endpoint',
-        detail: 'no registration to compare against'
-      });
+      noRegistration('no registration to compare against');
       break;
     case 'no-signal':
       checks.push({
         status: 'NO SIGNAL',
         label: 'MCP server registered',
-        detail: `\`claude mcp get ${config.rag.mcp_server}\` ${registration.reason}`
+        detail: `\`claude mcp get ${dev.mcp_server}\` ${registration.reason}`
       });
-      checks.push({
-        status: 'NO SIGNAL',
-        label: 'MCP URL agrees with rag.endpoint',
-        detail: 'no registration to compare against'
-      });
+      noRegistration('no registration to compare against');
       break;
     case 'missing':
       checks.push({
         status: 'FAIL',
         label: 'MCP server registered',
-        detail: `no MCP server named '${config.rag.mcp_server}' — skills have nothing to query`,
-        next: `claude mcp add --transport http ${config.rag.mcp_server} ${config.rag.endpoint} -H "Authorization: Bearer <token>"`
+        detail: `no MCP server named '${dev.mcp_server}' — skills have nothing to query`,
+        next: `claude mcp add --transport http ${dev.mcp_server} ${dev.rag_endpoint}` +
+          (token ? ' -H "Authorization: Bearer <your stored token>"' : '')
       });
-      checks.push({
-        status: 'NO SIGNAL',
-        label: 'MCP URL agrees with rag.endpoint',
-        detail: 'the server is not registered, so there is no URL to compare'
-      });
+      noRegistration('the server is not registered, so there is nothing to compare');
       break;
     case 'found': {
       checks.push({
         status: 'PASS',
         label: 'MCP server registered',
         detail:
-          `'${config.rag.mcp_server}' is registered` +
+          `'${dev.mcp_server}' is registered` +
           (registration.type ? ` (${registration.type})` : '') +
           (registration.connected === false ? ', but it is not connecting' : '')
       });
       if (!registration.url) {
         checks.push({
           status: 'NO SIGNAL',
-          label: 'MCP URL agrees with rag.endpoint',
+          label: 'MCP URL agrees with your endpoint',
           detail: `the registration is ${registration.type ?? 'of an unknown type'} and exposes no URL to compare`
         });
-      } else if (sameEndpoint(registration.url, config.rag.endpoint)) {
+      } else if (sameEndpoint(registration.url, dev.rag_endpoint)) {
         checks.push({
           status: 'PASS',
-          label: 'MCP URL agrees with rag.endpoint',
+          label: 'MCP URL agrees with your endpoint',
           detail: registration.url
         });
       } else {
         checks.push({
           status: 'FAIL',
-          label: 'MCP URL agrees with rag.endpoint',
-          detail: `the MCP server points at ${registration.url} but .sddconfig says ${config.rag.endpoint} — queries go to the first while every skill reasons about the second`,
-          next: `re-point one of them: edit rag.endpoint, or re-register ${config.rag.mcp_server}`
+          label: 'MCP URL agrees with your endpoint',
+          detail: `the MCP server points at ${registration.url} but your developer config says ${dev.rag_endpoint} — your agent queries the first while the CLI reasons about the second`,
+          next: `re-point one of them: edit rag_endpoint in ${userConfigPath()}, or re-register ${dev.mcp_server}`
+        });
+      }
+
+      // Two copies of one secret, which is the cost of sdd owning a token at
+      // all. Whichever way they drift, the agent and the CLI are then talking
+      // to the index with different credentials — and the failure shows up as
+      // retrieval that works from one and 401s from the other.
+      if (registration.token === undefined && token === undefined) {
+        checks.push({
+          status: 'PASS',
+          label: 'MCP token agrees with your stored one',
+          detail: 'neither holds a token — consistent with an endpoint that needs none'
+        });
+      } else if (registration.token === undefined) {
+        checks.push({
+          status: 'FAIL',
+          label: 'MCP token agrees with your stored one',
+          detail: `you have a token stored but the '${dev.mcp_server}' registration sends none — your agent queries unauthenticated`,
+          next: `claude mcp remove ${dev.mcp_server} && claude mcp add --transport http ${dev.mcp_server} ${dev.rag_endpoint} -H "Authorization: Bearer <your stored token>"`
+        });
+      } else if (token === undefined) {
+        checks.push({
+          status: 'FAIL',
+          label: 'MCP token agrees with your stored one',
+          detail: `the '${dev.mcp_server}' registration sends a token but none is stored for ${config.scm.project} — the CLI cannot check auth the way your agent experiences it`,
+          next: 'sdd init  (store the same token)'
+        });
+      } else if (registration.token === token) {
+        checks.push({
+          status: 'PASS',
+          label: 'MCP token agrees with your stored one',
+          detail: 'the agent and the CLI authenticate as the same principal'
+        });
+      } else {
+        checks.push({
+          status: 'FAIL',
+          label: 'MCP token agrees with your stored one',
+          detail: `the '${dev.mcp_server}' registration sends a different token from the one stored for ${config.scm.project} — the agent and the CLI authenticate as different principals, so a probe here proves nothing about what retrieval actually sees`,
+          next: 'sdd init  (store the token the registration uses), or re-register with the stored one'
         });
       }
       break;
