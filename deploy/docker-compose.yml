@@ -54,10 +54,10 @@ services:
     build:
       context: .
       dockerfile: ingest/Dockerfile
-      # INTERIM: @dependably/sdd is unpublished, so the image installs the CLI
-      # from this repo's own dist/. Remove once the package is on npm — the
-      # Dockerfile then does a plain pinned `npm install -g` and needs no
-      # second context.
+      # INTERIM: the image installs the CLI from this repo's own dist/. The
+      # package is published now, but the private feed needs credentials this
+      # build does not have — see the Dockerfile header. Remove this context
+      # once a BuildKit secret is plumbed through both build stanzas.
       additional_contexts:
         sdd-dist: ../dist
     profiles: ["ingest"]          # never starts with `up`; run explicitly
@@ -82,10 +82,10 @@ services:
     build:
       context: .
       dockerfile: ingest/Dockerfile
-      # INTERIM: @dependably/sdd is unpublished, so the image installs the CLI
-      # from this repo's own dist/. Remove once the package is on npm — the
-      # Dockerfile then does a plain pinned `npm install -g` and needs no
-      # second context.
+      # INTERIM: the image installs the CLI from this repo's own dist/. The
+      # package is published now, but the private feed needs credentials this
+      # build does not have — see the Dockerfile header. Remove this context
+      # once a BuildKit secret is plumbed through both build stanzas.
       additional_contexts:
         sdd-dist: ../dist
     command: ["python", "schedule.py"]
