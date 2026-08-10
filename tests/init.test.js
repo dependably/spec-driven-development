@@ -18,7 +18,11 @@ function sdd(args, cwd) {
     const stdout = execFileSync(process.execPath, [CLI, ...args], {
       cwd,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // `sdd init` writes the developer half to ~/.config/sdd/config. Without
+      // an override these tests would write real entries — and read the
+      // developer's real endpoints back as fixtures.
+      env: { ...process.env, XDG_CONFIG_HOME: join(cwd, 'xdg') }
     });
     return { code: 0, stdout, stderr: '' };
   } catch (e) {
@@ -104,14 +108,14 @@ test('an existing config is kept unless --force', () => {
   const dir = scratch();
   assert.equal(sdd(ARGS, dir).code, 0);
   const hand = readFileSync(join(dir, '.sddconfig'), 'utf8').replace(
-    'mcp_server: spec-rag',
-    'mcp_server: hand-edited'
+    'project: group/project',
+    'project: group/hand-edited'
   );
   writeFileSync(join(dir, '.sddconfig'), hand);
-  assert.equal(sdd([...ARGS, '--mcp-server', 'other'], dir).code, 0);
+  assert.equal(sdd([...ARGS, '--scm-project', 'group/other'], dir).code, 0);
   assert.equal(readFileSync(join(dir, '.sddconfig'), 'utf8'), hand);
-  assert.equal(sdd([...ARGS, '--mcp-server', 'other', '--force'], dir).code, 0);
-  assert.match(readFileSync(join(dir, '.sddconfig'), 'utf8'), /mcp_server: other/);
+  assert.equal(sdd([...ARGS, '--scm-project', 'group/other', '--force'], dir).code, 0);
+  assert.match(readFileSync(join(dir, '.sddconfig'), 'utf8'), /project: group\/other/);
 });
 
 test('.gitignore gains the entry once, never twice', () => {
@@ -196,7 +200,7 @@ test('update stamps sdd_version into a config that has none, changing nothing el
   const stamped = readFileSync(join(dir, '.sddconfig'), 'utf8');
   const legacy = stamped
     .replace(/^sdd_version:.*\n?/m, '')
-    .replace('# Where the query API is.', '# Personal mirror on this machine.');
+    .replace('# gitlab | github.', '# We only ever use GitLab here.');
   writeFileSync(join(dir, '.sddconfig'), legacy);
 
   assert.equal(sdd(['update'], dir).code, 0);
@@ -206,7 +210,7 @@ test('update stamps sdd_version into a config that has none, changing nothing el
   assert.match(after, new RegExp(`^sdd_version: ${version.replace(/\./g, '\\.')}$`, 'm'));
   // Every other byte survives — including the comment we hand-edited.
   assert.equal(after.replace(/^sdd_version:.*\n?/m, ''), legacy);
-  assert.match(after, /# Personal mirror on this machine\./);
+  assert.match(after, /# We only ever use GitLab here\./);
 });
 
 test('update replaces a stale sdd_version rather than appending a second one', () => {

@@ -22,8 +22,10 @@ import {
   CONFIG_FILENAME,
   ConfigError,
   LEGACY_CONFIG_FILENAME,
+  LegacyRag,
   SddConfig,
   configPath,
+  legacyRagBlock,
   readConfig,
   renderConfig
 } from '../config.js';
@@ -36,6 +38,12 @@ import {
   parseRemote,
   suggestSpecRepoUrl
 } from '../repo.js';
+import {
+  RepoUserConfig,
+  USER_CONFIG_DEFAULTS,
+  readRepoUserConfig,
+  writeRepoUserConfig
+} from '../userconfig.js';
 
 export interface InitOptions {
   repo: string;
@@ -45,6 +53,10 @@ export interface InitOptions {
   scmProject?: string;
   specRepo?: string;
   pollInterval?: string;
+  /** Bearer token for the endpoint — developer state, never written to `.sddconfig`. */
+  ragToken?: string;
+  /** Clone-URL override for the corpus `.sddconfig` names (ssh rather than https). */
+  specRepoUrl?: string;
   /** Maintain the CLAUDE.md block (`--no-claude-md` turns it off). */
   claudeMd: boolean;
   /** Report drift and write nothing. */
@@ -85,21 +97,49 @@ function positiveInt(raw: string, flag: string): number {
   return n;
 }
 
-async function resolveConfig(opts: InitOptions): Promise<SddConfig> {
+/** Reading a secret must not echo it, and must not be mistaken for a prompt
+ *  that was skipped. Node gives no portable no-echo readline, so the token is
+ *  read with terminal echo switched off around the question. */
+async function askSecret(question: string): Promise<string> {
+  const stdin = process.stdin;
+  const wasRaw = stdin.isRaw === true;
+  process.stdout.write(`${question}: `);
+  let answer = '';
+  if (typeof stdin.setRawMode === 'function') stdin.setRawMode(true);
+  try {
+    stdin.resume();
+    stdin.setEncoding('utf8');
+    for await (const chunk of stdin) {
+      let done = false;
+      for (const ch of chunk as string) {
+        if (ch === '\r' || ch === '\n') { done = true; break; }
+        // Ctrl-C has to stay Ctrl-C with echo off, or the prompt is a trap.
+        if (ch === '\u0003') { process.stdout.write('\n'); process.exit(130); }
+        if (ch === '\u007f' || ch === '\b') { answer = answer.slice(0, -1); continue; }
+        answer += ch;
+      }
+      if (done) break;
+    }
+  } finally {
+    if (typeof stdin.setRawMode === 'function') stdin.setRawMode(wasRaw);
+    stdin.pause();
+    process.stdout.write('\n');
+  }
+  return answer.trim();
+}
+
+interface Resolved {
+  project: SddConfig;
+  developer: RepoUserConfig;
+}
+
+/**
+ * The two halves are resolved together because they are answered together —
+ * one conversation, split by ownership on the way out rather than asked twice.
+ */
+async function resolveConfig(opts: InitOptions, legacy?: LegacyRag): Promise<Resolved> {
   const remote = parseRemote(gitRemote(opts.repo));
   const interactive = !opts.yes && process.stdin.isTTY === true && process.stdout.isTTY === true;
-
-  const endpoint =
-    opts.ragEndpoint ??
-    (interactive ? await ask('RAG endpoint', CONFIG_DEFAULTS.endpoint) : CONFIG_DEFAULTS.endpoint);
-  const mcpServer =
-    opts.mcpServer ??
-    (interactive
-      ? await ask('MCP server name for that endpoint', CONFIG_DEFAULTS.mcpServer)
-      : CONFIG_DEFAULTS.mcpServer);
-  const pollInterval = opts.pollInterval
-    ? positiveInt(opts.pollInterval, '--poll-interval')
-    : CONFIG_DEFAULTS.pollIntervalSeconds;
 
   const detectedType = remote ? detectScmType(remote.host) : undefined;
   const scmType =
@@ -135,10 +175,51 @@ async function resolveConfig(opts: InitOptions): Promise<SddConfig> {
     );
   }
 
+  // Developer half. A migrated `rag:` block seeds the defaults, so a repo moving
+  // to the split answers every prompt with what it already had rather than with
+  // a generic localhost that would silently repoint it.
+  const existing = readRepoUserConfig(scmProject);
+  const endpointDefault =
+    legacy?.endpoint ?? existing?.rag_endpoint ?? USER_CONFIG_DEFAULTS.endpoint;
+  const mcpDefault = legacy?.mcp_server ?? existing?.mcp_server ?? USER_CONFIG_DEFAULTS.mcpServer;
+  const intervalDefault =
+    legacy?.poll_interval_seconds ??
+    existing?.poll_interval_seconds ??
+    USER_CONFIG_DEFAULTS.pollIntervalSeconds;
+
+  const endpoint =
+    opts.ragEndpoint ?? (interactive ? await ask('RAG endpoint', endpointDefault) : endpointDefault);
+  const mcpServer =
+    opts.mcpServer ??
+    (interactive ? await ask('MCP server name for that endpoint', mcpDefault) : mcpDefault);
+  const pollInterval = opts.pollInterval
+    ? positiveInt(opts.pollInterval, '--poll-interval')
+    : intervalDefault;
+
+  // The token is the one answer that never had a home before — it lived only
+  // inside the MCP registration. Blank is a real answer: a local mirror with
+  // auth off has no token, and inventing one would make every probe fail with a
+  // rejection rather than reporting the endpoint as open.
+  let token = opts.ragToken;
+  if (token === undefined && interactive) {
+    const hint = existing?.token ? ' [keep existing]' : ' [blank if the endpoint needs none]';
+    const typed = await askSecret(`RAG bearer token${hint}`);
+    token = typed === '' ? existing?.token : typed;
+  }
+  if (token === undefined) token = existing?.token;
+
   return {
-    rag: { endpoint, mcp_server: mcpServer, poll_interval_seconds: pollInterval },
-    scm: { type: scmType, project: scmProject },
-    spec_repo: { url: specRepo }
+    project: {
+      scm: { type: scmType, project: scmProject },
+      spec_repo: { url: specRepo }
+    },
+    developer: {
+      rag_endpoint: endpoint,
+      mcp_server: mcpServer,
+      ...(token !== undefined && token !== '' ? { token } : {}),
+      poll_interval_seconds: pollInterval,
+      ...(opts.specRepoUrl ? { spec_repo_url: opts.specRepoUrl } : existing?.spec_repo_url ? { spec_repo_url: existing.spec_repo_url } : {})
+    }
   };
 }
 
@@ -211,6 +292,7 @@ export async function init(opts: InitOptions): Promise<number> {
 
   let config: SddConfig;
   let configChanged = false;
+  let developerChanged = false;
   const path = configPath(repo);
   const exists = existsSync(path);
 
@@ -226,25 +308,63 @@ export async function init(opts: InitOptions): Promise<number> {
     return 2;
   }
 
+  // A pre-0.4.0 `rag:` block still in the committed file. Its values are right,
+  // they are simply in the file that gets mirrored publicly — so this is a
+  // migration, not a fault. Seeding the prompts from it is what keeps a repo
+  // from being silently repointed at the localhost default during the move.
+  const legacy = exists ? legacyRagBlock(readFileSync(path, 'utf8')) : undefined;
+  const migrating = legacy !== undefined && Object.keys(legacy).length > 0;
+
   try {
-    if (exists && !opts.force) {
+    if (exists && !opts.force && !migrating) {
       // A committed file that someone may have hand-edited: read it, do not
       // rewrite it. Re-running init is a verify pass, not a reset.
       config = readConfig(repo);
       console.log(`ok     ${CONFIG_FILENAME} present (use --force to rewrite it)`);
+      // The project half is settled, but this machine may never have been set
+      // up for this repo — a fresh clone, or a second developer.
+      if (readRepoUserConfig(config.scm.project) === undefined) {
+        const resolved = await resolveConfig({ ...opts, repo });
+        if (!opts.check) {
+          const written = writeRepoUserConfig(config.scm.project, resolved.developer);
+          console.log(`wrote  ${written} (repos.${config.scm.project})`);
+        } else {
+          console.log(`drift  no developer config for ${config.scm.project} (would be written)`);
+        }
+        developerChanged = true;
+      } else {
+        console.log(`ok     developer config present for ${config.scm.project}`);
+      }
     } else {
-      config = await resolveConfig({ ...opts, repo });
+      if (migrating) {
+        console.log(
+          `note   ${CONFIG_FILENAME} still carries a \`rag:\` block — moving it to your ` +
+            'developer config, where it is not committed'
+        );
+      }
+      const resolved = await resolveConfig({ ...opts, repo }, legacy);
       // Stamp the CLI that wrote this, so doctor can catch a developer running
       // a different version from the one the index and CI are pinned to.
-      config = { ...config, sdd_version: packageVersion() };
+      config = { ...resolved.project, sdd_version: packageVersion() };
       const rendered = renderConfig(config);
       configChanged = !exists || readFileSync(path, 'utf8') !== rendered;
       if (configChanged && !opts.check) writeFileSync(path, rendered);
       console.log(
         configChanged
-          ? `${opts.check ? 'drift ' : 'wrote '} ${CONFIG_FILENAME}`
+          ? `${opts.check ? 'drift ' : 'wrote '} ${CONFIG_FILENAME}` +
+              (migrating ? ' (rag: block removed — it is developer state)' : '')
           : `ok     ${CONFIG_FILENAME} already current`
       );
+      if (!opts.check) {
+        const written = writeRepoUserConfig(config.scm.project, resolved.developer);
+        console.log(
+          `wrote  ${written} (repos.${config.scm.project}` +
+            (resolved.developer.token ? ', token stored 0600)' : ', no token)')
+        );
+      } else {
+        console.log(`drift  developer config for ${config.scm.project} (would be written)`);
+      }
+      developerChanged = true;
     }
   } catch (e) {
     if (e instanceof InitError || e instanceof ConfigError) {
@@ -276,7 +396,7 @@ export async function init(opts: InitOptions): Promise<number> {
   }
   for (const line of generated.messages) console.log(line);
 
-  const drifted = configChanged || ignore === 'would-add' || generated.changed;
+  const drifted = configChanged || developerChanged || ignore === 'would-add' || generated.changed;
   if (opts.check) {
     console.log(drifted ? '\nverdict: out of date — run `sdd init`' : '\nverdict: up to date');
     return drifted ? 1 : 0;

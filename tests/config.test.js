@@ -1,15 +1,18 @@
-// .sddconfig and forge detection. The config is committed and hand-edited,
-// so what matters is that what we write parses back to what we meant, and that
-// a malformed file is named precisely instead of half-read.
+// .sddconfig and forge detection. The config is committed and hand-edited, so
+// what matters is that what we write parses back to what we meant, and that a
+// malformed file is named precisely instead of half-read.
+//
+// Since 0.4.0 this file holds only project facts. Anything per-developer —
+// endpoint, MCP registration, token — lives in ~/.config/sdd/config and is
+// covered by userconfig.test.js.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ConfigError, parseConfig, renderConfig } from '../dist/config.js';
+import { ConfigError, legacyRagBlock, parseConfig, renderConfig } from '../dist/config.js';
 import { detectScmType, parseRemote, suggestSpecRepoUrl } from '../dist/repo.js';
 
 const CONFIG = {
-  rag: { endpoint: 'http://localhost:8080/mcp', mcp_server: 'spec-rag', poll_interval_seconds: 3600 },
   scm: { type: 'gitlab', project: 'group/project' },
   spec_repo: { url: 'https://forge.example.com/group/project.spec.git' }
 };
@@ -20,8 +23,17 @@ test('rendered config round-trips', () => {
 
 test('rendered config keeps the comments that explain the non-obvious keys', () => {
   const text = renderConfig(CONFIG);
-  assert.match(text, /independent copies of the same fact/);
-  assert.match(text, /No credentials live here/);
+  assert.match(text, /No credentials here, ever/);
+  // The file has to say where the missing half went, or the first developer to
+  // look for `endpoint:` concludes the config is broken.
+  assert.match(text, /~\/\.config\/sdd\/config/);
+});
+
+test('the rendered project config carries nothing per-developer', () => {
+  const text = renderConfig(CONFIG);
+  for (const key of ['rag:', 'endpoint:', 'mcp_server:', 'token:', 'poll_interval_seconds:']) {
+    assert.doesNotMatch(text, new RegExp(`^\\s*${key}`, 'm'), key);
+  }
 });
 
 test('a value that would break YAML is quoted', () => {
@@ -31,25 +43,31 @@ test('a value that would break YAML is quoted', () => {
 
 test('a missing section is named, not silently defaulted', () => {
   assert.throws(
-    () => parseConfig('rag:\n  endpoint: x\n  mcp_server: y\n  poll_interval_seconds: 60\n'),
+    () => parseConfig('spec_repo:\n  url: https://x.example/y.git\n'),
     (e) => e instanceof ConfigError && /no `scm:` section/.test(e.message)
   );
 });
 
 test('an empty required value fails', () => {
-  const text = renderConfig(CONFIG).replace('endpoint: http://localhost:8080/mcp', 'endpoint: ""');
+  const text = renderConfig(CONFIG).replace('project: group/project', 'project: ""');
   assert.throws(
     () => parseConfig(text),
-    (e) => e instanceof ConfigError && /rag\.endpoint is missing or empty/.test(e.message)
+    (e) => e instanceof ConfigError && /scm\.project is missing or empty/.test(e.message)
   );
 });
 
-test('a non-numeric poll interval fails', () => {
-  const text = renderConfig(CONFIG).replace('poll_interval_seconds: 3600', 'poll_interval_seconds: soon');
-  assert.throws(
-    () => parseConfig(text),
-    (e) => e instanceof ConfigError && /positive number of seconds/.test(e.message)
-  );
+// A pre-0.4.0 file. Detected so init can move the values rather than refuse:
+// they are correct, they are just in the file that gets mirrored publicly.
+test('a legacy rag: block is recognised so its values can be migrated, not lost', () => {
+  const legacy = renderConfig(CONFIG) +
+    'rag:\n  endpoint: http://localhost:8180/mcp\n  mcp_server: spec-rag\n  poll_interval_seconds: 60\n';
+  assert.deepEqual(legacyRagBlock(legacy), {
+    endpoint: 'http://localhost:8180/mcp',
+    mcp_server: 'spec-rag',
+    poll_interval_seconds: 60
+  });
+  // A current file has none, and that must not read as an empty migration.
+  assert.equal(legacyRagBlock(renderConfig(CONFIG)), undefined);
 });
 
 test('remotes parse in both scp and URL form', () => {

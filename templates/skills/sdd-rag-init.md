@@ -37,9 +37,10 @@ existing index.
    graph node count; every edge resolves; a smoke retrieval query returns
    a known spec. Report the numbers — "ingest exited 0" is not
    verification.
-4. Hand the admin the query endpoint URL and bearer token, to register as
-   an MCP server and to put in each source repo's `.sddconfig`
-   (template: `{{SDD_ROOT}}/templates/.sddconfig`).
+4. Hand each developer the query endpoint URL and bearer token. They register
+   it as an MCP server and store it with `sdd init`, which writes it to their
+   own `~/.config/sdd/config` (mode 0600). It does **not** go in `.sddconfig`:
+   that file is committed and, on some repos, mirrored publicly.
 
 ## Full rebuild
 

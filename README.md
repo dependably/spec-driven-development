@@ -25,7 +25,7 @@ running.
 
 | command | what it does |
 |---|---|
-| `sdd init` | configure a repo: config file, agent skills, `CLAUDE.md` block, `.sdd/` gitignore |
+| `sdd init` | configure a repo: project + developer config, agent skills, `CLAUDE.md` block, `.sdd/` gitignore |
 | `sdd doctor` | prove the chain works — endpoint, auth, MCP registration, index |
 | `sdd validate` | check a spec repo's format; what CI runs on every MR |
 | `sdd parse --json` | emit the parsed corpus (this is what the indexer consumes) |
@@ -74,18 +74,18 @@ FAIL  CLI version matches the config — running 0.4.0, but this repo was
 Pin explicitly if you want that guaranteed rather than merely detected:
 
 ```bash
-npx @dependably/sdd@0.1.0 init
+npx @dependably/sdd init
 ```
 
-`sdd init` asks one question — connect to an existing RAG, or stand one up? —
-then writes `.sddconfig`, renders the skills, gitignores `.sdd/`, adds a
-marker-delimited block to `CLAUDE.md`, and runs the preflight.
+`sdd init` asks where your RAG is and for its token, then writes **two** files,
+renders the skills, gitignores `.sdd/`, adds a marker-delimited block to
+`CLAUDE.md`, and runs the preflight.
 
 Every prompt has a flag, so adopting the sixth repo costs a command rather than
 a conversation:
 
 ```bash
-sdd init --rag-endpoint http://rag.internal:8080/mcp \
+sdd init --rag-endpoint http://rag.internal:8080/mcp --rag-token "$TOKEN" \
          --mcp-server spec-rag --scm-type gitlab \
          --scm-project group/project \
          --spec-repo https://forge/group/project.spec.git --yes
@@ -94,10 +94,31 @@ sdd init --rag-endpoint http://rag.internal:8080/mcp \
 `sdd init --check` verifies without writing, which gives CI a way to assert a
 repo is still configured.
 
-**`.sddconfig` holds no credentials.** It is committed. The RAG bearer token
-lives in the MCP registration; forge credentials belong to the forge MCP. `sdd`
-never collects, stores, or repairs a forge credential — it reports what is
+### Two files, split by who owns the setting
+
+|  | `.sddconfig` | `~/.config/sdd/config` |
+|---|---|---|
+| holds | forge, spec repo, pinned CLI version | your endpoint, MCP server, token, clone URL |
+| true for | the project | this machine |
+| committed | **yes** — reviewed, shared, safe to mirror | **never** |
+| mode | normal | 0600, in a 0700 directory |
+| keyed by | — | `repos.<scm.project>` |
+
+The split is by *ownership*, not sensitivity. An endpoint like
+`http://localhost:8180/mcp` is not a secret, but it is a fact about one laptop —
+commit it and every other developer edits that line and then has to remember
+never to commit the edit. Keying on the SCM identity rather than the path means
+your settings follow the repo into a second checkout, a worktree, or a new
+machine.
+
+**No credential ever reaches `.sddconfig`.** It is committed and, on some repos,
+mirrored to public GitHub — a token there is a published token. `sdd` still
+never collects, stores, or repairs a *forge* credential: it reports what is
 missing and points at `claude mcp`.
+
+Upgrading from a pre-0.4.0 config? `sdd init` moves the old `rag:` block into
+your developer config and strips it from the committed file, keeping the values
+you had rather than resetting them to a default.
 
 ## 2. Create a spec repo
 

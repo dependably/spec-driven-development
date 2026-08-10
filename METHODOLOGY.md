@@ -155,15 +155,19 @@ split falls where it does.
 Every skill refuses to run without `.sddconfig`, so something has to write
 it — and, more importantly, has to prove the chain it describes actually works.
 
-`sdd init` writes the config, renders the skills, adds the `CLAUDE.md` block,
-gitignores `.sdd/`, and can scaffold a new spec repo. `sdd doctor` reports each
-check as PASS / FAIL / NO SIGNAL and distinguishes failures that manual setup
-silently merges: unreachable vs. 401, an endpoint that answers but holds no
-index, and an MCP whose URL disagrees with `rag.endpoint`.
+`sdd init` writes both halves of the config (§10) — the committed project file
+and the developer's own `~/.config/sdd/config`, prompting for the endpoint and
+token — renders the skills, adds the `CLAUDE.md` block, gitignores `.sdd/`, and
+can scaffold a new spec repo. `sdd doctor` reports each check as PASS / FAIL /
+NO SIGNAL and distinguishes failures that manual setup silently merges:
+unreachable vs. 401, an endpoint that answers but holds no index, an MCP whose
+URL disagrees with your endpoint, and an MCP whose *token* disagrees with the
+stored one.
 
 Neither collects, stores, or repairs **forge** credentials. They report absence
 and point at `claude mcp`; the forge is the user's relationship, not this
-methodology's. Neither writes a token into `.sddconfig`, which is committed.
+methodology's. The RAG token *is* stored, but only in the developer config at
+mode 0600 — never in `.sddconfig`, which is committed and mirrored.
 Neither stands up the RAG stack — that is `sdd-rag-init` (§4.4), which verifies
 index counts in a way setup deliberately doesn't duplicate.
 
@@ -572,39 +576,60 @@ team deployment.
 
 ## 10. Configuration convention
 
-Each source repo using this methodology carries a committed
-`.sddconfig` at its root, written and verified by `sdd-init` (§4.0):
+Configuration is split by **ownership**, not by sensitivity. A setting is a
+project fact or a developer fact, and the two belong in different files with
+different lifecycles.
+
+**Project half — `.sddconfig`, committed at the source repo's root:**
 
 ```yaml
-rag:
-  endpoint: http://localhost:8080/mcp
-  mcp_server: spec-rag          # so the registration can be verified to agree
-  poll_interval_seconds: 3600   # what "normal lag" is, for §7 check 1
 scm:
   type: gitlab                  # gitlab | github — gitlab is the tested path
   project: group/project
 spec_repo:
   url: https://forge.example.com/group/spec-repo.git
+sdd_version: 0.4.0              # what `sdd update` stamps; §11
 ```
 
-Three properties are load-bearing:
+**Developer half — `~/.config/sdd/config` (or `$XDG_CONFIG_HOME/sdd/config`),
+mode 0600, never committed:**
 
-- **No credentials.** The file is committed. The RAG bearer token lives in the
-  MCP registration; forge credentials belong to the forge MCP.
+```yaml
+repos:
+  group/project:                # keyed by scm.project above
+    rag_endpoint: http://localhost:8080/mcp
+    mcp_server: spec-rag        # so the registration can be verified to agree
+    token: <bearer token>
+    poll_interval_seconds: 3600 # what "normal lag" is, for §7 check 1
+    spec_repo_url: git@...      # optional: your clone URL for the same corpus
+```
+
+Four properties are load-bearing:
+
+- **The committed file holds nothing personal, and no credential.** This is not
+  hygiene, it is correctness: `.sddconfig` is reviewed, shared, and on some
+  repos mirrored to public GitHub. An endpoint like `http://localhost:8180/mcp`
+  is a fact about one laptop, and committing it means every other developer
+  edits that line and then has to remember never to commit the edit. A token
+  there is simply a published token.
+- **Keyed by SCM identity, not path.** `repos.<scm.project>` follows a repo into
+  a second checkout, a worktree, or a new machine's different directory layout.
+  Each source repo is its own environment: its own endpoint, registration and
+  credential, so a developer working across two indexes is a supported case
+  rather than a redesign.
 - **The forge is declared, not abstracted.** `scm.type` tells skills which MCP
   to look for and which words to use (MR/`iid` vs. PR/number). GitLab is the
   tested path; on any other value a skill says so rather than quietly assuming
-  the semantics match. Declaring it beats both hardcoding — which is what the
-  old literal `gitlab:` key did — and a full abstraction nothing has exercised.
-- **Every duplicated fact is cross-checked.** `mcp_server` and
-  `poll_interval_seconds` exist because the same fact already lived in two
-  places (the MCP registration, and the deployment's `.env`) with nothing
-  reconciling them. Recording them here gives `sdd-init` and `sdd-housekeeping`
-  something to compare against.
+  the semantics match.
+- **Every duplicated fact is cross-checked.** The endpoint and token now exist
+  in two places by design — the developer config and the MCP registration — so
+  `sdd doctor` compares both. Whichever way they drift, the agent and the CLI
+  authenticate as different principals or query different indexes, and the
+  symptom is retrieval that works from one and fails from the other.
 
-The gitignored working state lives under `.sdd/` (spec working file,
-scratch). Skills read `.sddconfig` first and fail with a clear message
-if it's missing — they never guess endpoints.
+The gitignored working state lives under `.sdd/` (spec working file, scratch).
+Skills read both halves first and fail with a clear message if either is
+missing — they never guess endpoints.
 
 ## 11. Packaging and distribution
 
