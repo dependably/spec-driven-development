@@ -1,6 +1,6 @@
 {
   "name": "@dependably/sdd",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Spec-driven development on RAG \u2014 scaffold a spec repo, validate its format, generate agent instructions, and keep design intent retrievable.",
   "keywords": [
     "spec-driven-development",

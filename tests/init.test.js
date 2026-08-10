@@ -257,3 +257,57 @@ test('a repo still on sdd.config.yml is refused by name, not silently reconfigur
   assert.equal(existsSync(join(dir, '.sddconfig')), false);
   assert.equal(readFileSync(join(dir, 'sdd.config.yml'), 'utf8'), config);
 });
+
+// --- doctor sees the generated half ------------------------------------------
+//
+// The failure this whole project moved off a versioned plugin for: an install
+// reporting healthy while serving stale, partial content. Version-matching
+// alone does not catch it, because `.claude/` is gitignored in the repos that
+// use this — a fresh clone has a current config, a correct version stamp, and
+// no skills whatsoever.
+
+test('doctor fails when the generated skills are absent, as in a fresh clone', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+
+  const healthy = sdd(['doctor'], dir);
+  assert.match(healthy.stdout, /PASS\s+generated skills and CLAUDE\.md block/);
+
+  // A fresh clone: everything committed survives, `.claude/` does not.
+  rmSync(join(dir, '.claude'), { recursive: true, force: true });
+
+  const result = sdd(['doctor'], dir);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout, /FAIL\s+generated skills and CLAUDE\.md block/);
+  assert.match(result.stdout, /fresh clone has none/);
+  assert.match(result.stdout, /next: sdd init/);
+  // The config and its version stamp are untouched, which is exactly why no
+  // other check would have caught this.
+  assert.match(result.stdout, /PASS\s+\.sddconfig/);
+  assert.match(result.stdout, /PASS\s+CLI version matches the config/);
+});
+
+test('doctor distinguishes stale generated files from absent ones', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  const skill = join(dir, '.claude', 'skills', 'sdd-spec-review', 'SKILL.md');
+  writeFileSync(skill, readFileSync(skill, 'utf8') + '\nedited by hand\n');
+
+  const result = sdd(['doctor'], dir);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout, /FAIL\s+generated skills and CLAUDE\.md block/);
+  assert.match(result.stdout, /differs from what this CLI version renders/);
+  assert.match(result.stdout, /next: sdd update/);
+  assert.doesNotMatch(result.stdout, /fresh clone has none/);
+});
+
+test('the committed CLAUDE.md block tells a fresh clone how to get the skills', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  // CLAUDE.md is the only sdd artifact a fresh clone has, so the bootstrap
+  // instruction has to survive there or it reaches nobody.
+  const block = readFileSync(join(dir, 'CLAUDE.md'), 'utf8');
+  assert.match(block, /npm i -g @dependably\/sdd/);
+  assert.match(block, /sdd init/);
+  assert.match(block, /generated, not committed/);
+});

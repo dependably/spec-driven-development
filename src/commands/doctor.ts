@@ -1,4 +1,3 @@
-import { packageVersion } from '../paths.js';
 /**
  * `sdd doctor` — prove the chain works, or say precisely which link does not.
  *
@@ -18,9 +17,13 @@ import { packageVersion } from '../paths.js';
  */
 
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
+import { ClaudeMdError } from '../claudemd.js';
 import { ConfigError, SddConfig, readConfig } from '../config.js';
+import { generateAgentFiles } from '../generate.js';
+import { packageVersion } from '../paths.js';
 import { sddIsIgnored } from '../repo.js';
 
 type Status = 'PASS' | 'FAIL' | 'NO SIGNAL';
@@ -130,6 +133,54 @@ function checkGitignore(repo: string): Check {
       };
 }
 
+/**
+ * Do the files this CLI generates actually exist, and match what it would write
+ * now?
+ *
+ * This is the check the whole move off a versioned plugin was justified by, and
+ * it was the one missing: the cache sat at 0.1.0 holding 5 of 7 skills with 4
+ * stale while `/plugin` reported healthy. Version-matching alone does not catch
+ * it — `.claude/` is gitignored in the repos that use this, so a fresh clone has
+ * a perfectly current `.sddconfig`, a correct version stamp, and no skills at
+ * all. Every other check here would pass and the methodology would be inert.
+ *
+ * The comparison is the same render `sdd update --check` performs, so the two
+ * can never disagree about what "current" means.
+ */
+function checkGenerated(repo: string, config: SddConfig): Check {
+  const label = 'generated skills and CLAUDE.md block';
+  const skillsDir = join(repo, '.claude', 'skills');
+  let result;
+  try {
+    result = generateAgentFiles(repo, config, { check: true, claudeMd: true });
+  } catch (e) {
+    if (e instanceof ClaudeMdError) {
+      return {
+        status: 'FAIL',
+        label,
+        detail: `CLAUDE.md markers are malformed: ${e.message}`,
+        next: 'fix the markers by hand; sdd will not guess where the block ends'
+      };
+    }
+    throw e;
+  }
+  if (!result.changed) {
+    return { status: 'PASS', label, detail: `current for ${packageVersion()}` };
+  }
+  // Absent and stale are different problems with the same fix, but a fresh
+  // clone is the common case and deserves to be named as such rather than
+  // reported as drift.
+  const absent = !existsSync(skillsDir);
+  return {
+    status: 'FAIL',
+    label,
+    detail: absent
+      ? 'no .claude/skills/ in this repo — generated files are not committed, so a fresh clone has none and every sdd-* skill an agent invokes will not resolve'
+      : 'what is on disk differs from what this CLI version renders',
+    next: absent ? 'sdd init' : 'sdd update  (`sdd update --check` shows the drift)'
+  };
+}
+
 async function runChecks(repo: string): Promise<Check[]> {
   const checks: Check[] = [];
 
@@ -155,7 +206,8 @@ async function runChecks(repo: string): Promise<Check[]> {
       'RAG endpoint reachable',
       'RAG authorisation',
       'MCP server registered',
-      'MCP URL agrees with rag.endpoint'
+      'MCP URL agrees with rag.endpoint',
+      'generated skills and CLAUDE.md block'
     ]) {
       checks.push({ status: 'NO SIGNAL', label, detail: 'no config to check against' });
     }
@@ -300,6 +352,7 @@ async function runChecks(repo: string): Promise<Check[]> {
   }
 
   checks.push(checkGitignore(repo));
+  checks.push(checkGenerated(repo, config));
   checks.push(checkVersion(config));
   return checks;
 }
