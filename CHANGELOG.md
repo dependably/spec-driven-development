@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-08-10
+
+### Added
+- **`sdd validate --refs` — the spec→code gate, runnable in the source repo's CI.** The last open item from the OpenSpec review, and the one that could not exist before the CLI: the check needs a source checkout, so it cannot live in the spec repo's pipeline, and `sdd-housekeeping` had been approximating it from outside by comparing commit dates. It resolves every `source_refs` path and every `enforced_by` name against a real tree, and the grading is the substance rather than a detail. A **missing path is an error** — nothing about that is ambiguous. A **missing `path#Symbol` anchor is a warning**, because a legitimate rename looks exactly like a deletion and blocking an MR on one would train people to disable the gate. A **vanished `enforced_by` gate is a warning** too, and it is the finding that rots in silence: deleting a compliance test fails nothing, so a spec goes on asserting an invariant is binding long after the thing that bound it was removed. `--strict` promotes both, which is how a team opts into reconciling a rename before merge instead of at the next audit. Scope is standing specs that still claim to be current — a `superseded` spec describes the past on purpose, and a work item records one change at one moment, so holding either to today's tree yields findings nobody can ever clear. The run prints how many specs, refs and gates it examined, so a gate pointed at the wrong tree cannot print the same clean line as one that checked everything. Verified against the live corpus: 152 `source_refs` and 38 gates across 47 standing specs, all resolving.
+- **`--source <dir>`** names the tree to check, defaulting to the working directory. Passing it without `--refs` is refused rather than ignored, because a flag that looks like it did something and checked nothing is the exact failure this command exists to catch.
+
+### Fixed
+- **A malformed `taxonomy.yml` crashed with a raw `TypeError` and a stack trace.** A group written as a nested mapping instead of a list reached a `for...of` and threw `(group ?? []) is not iterable`, which reads as the tool being broken rather than the file being wrong — in a codebase whose whole discipline is naming the failure precisely. Found while writing a test fixture, which is to say: by making the mistake a first-time user would make. It is now a named `SpecFormatError` identifying the offending group, and an empty group stays legal, since that is a normal intermediate state rather than a malformation.
+
 ## [0.4.1] - 2026-08-09
 
 ### Fixed

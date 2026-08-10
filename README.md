@@ -28,6 +28,7 @@ running.
 | `sdd init` | configure a repo: project + developer config, agent skills, `CLAUDE.md` block, `.sdd/` gitignore |
 | `sdd doctor` | prove the chain works — endpoint, auth, MCP registration, index |
 | `sdd validate` | check a spec repo's format; what CI runs on every MR |
+| `sdd validate --refs` | check the specs still describe real code; what the **source** repo's CI runs |
 | `sdd parse --json` | emit the parsed corpus (this is what the indexer consumes) |
 | `sdd update` | regenerate the generated agent files after upgrading |
 
@@ -119,6 +120,29 @@ missing and points at `claude mcp`.
 Upgrading from a pre-0.4.0 config? `sdd init` moves the old `rag:` block into
 your developer config and strips it from the committed file, keeping the values
 you had rather than resetting them to a default.
+
+### Keeping specs honest about the code
+
+`sdd validate --refs` is the other direction: it checks that every
+`source_refs` path and `enforced_by` name a spec claims still exists in the
+source tree. It needs a source checkout, so it runs in the **source** repo's
+pipeline rather than the spec repo's:
+
+```bash
+git clone --depth 1 "$SPEC_REPO_URL" .spec-checkout
+sdd validate .spec-checkout --refs --source .
+```
+
+| finding | result |
+|---|---|
+| `source_refs` path gone | **error** — the spec describes a file or directory that is not there |
+| `path#Symbol` symbol gone | warning — a legitimate rename looks identical |
+| `enforced_by` name gone | warning — the spec claims an invariant is enforced by a test that was deleted |
+
+Add `--strict` to treat the warnings as failures. Only standing specs that still
+claim to be current are checked: a `superseded` spec describes the past on
+purpose, and a work item records one change at one moment, so holding either to
+today's tree would produce findings nobody can clear.
 
 ## 2. Create a spec repo
 

@@ -409,6 +409,33 @@ grep over the specific files and symbols a spec names. That is read-only, not
 indexing: the source corpus is still excluded from RAG (§1), and
 `sdd-housekeeping` still writes nothing anywhere.
 
+**Checks 7 and 10 also run as a CI gate**, which is where they belong: they need
+a source checkout, so they cannot live in the spec repo's pipeline, and running
+them only in a periodic audit means a broken ref is found after the MR that
+broke it merged. The *source* repo's pipeline runs
+
+```
+sdd validate <spec-checkout> --refs --source .
+```
+
+against the corpus, and the grading is deliberate:
+
+| finding | result | why |
+|---|---|---|
+| `source_refs` path gone | **error** | Unambiguous: the spec describes a file or directory that is not there. |
+| `path#Symbol` symbol gone | warning | A legitimate rename looks identical, and must not read as corruption. |
+| `enforced_by` name gone | warning | Deleting a test is not always wrong, but it must not be silent. |
+
+`--strict` promotes the warnings, which is how a team opts into treating a
+rename as something to reconcile before merge rather than at the next audit.
+
+Scope is standing specs that still claim to be current. A `superseded` or
+`withdrawn` spec describes the past on purpose, and a work item records one
+change at one moment; holding either to today's tree produces findings nobody
+can ever clear, which is how a gate ends up switched off. The run prints how
+many specs, refs and gates it examined — a gate pointed at the wrong tree must
+not be able to print the same clean line as one that checked everything.
+
 Every check here runs spec → code. Nothing in this list runs code → spec, so it
 can report that a spec is stale but never that one is *missing*. That gap is
 filled at a different layer: `taxonomy.yml` is the team's own list of subsystems

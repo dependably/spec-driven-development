@@ -144,3 +144,15 @@ test('an oversized H2 is reported with its split count', () => {
   // The warning must describe the same boundary the index actually uses.
   assert.equal(chunkBody(s).length, n);
 });
+
+test('a taxonomy group written as a mapping is named, not a raw TypeError', () => {
+  // Found while writing a fixture: an editing mistake in a YAML file used to
+  // surface as `TypeError: (group ?? []) is not iterable` with a stack, which
+  // reads as the tool being broken rather than the file.
+  assert.throws(
+    () => loadTaxonomy('area:\n  nested:\n    - storage\n'),
+    (e) => e instanceof SpecFormatError && /group 'area' must be a list of terms/.test(e.message)
+  );
+  // A group left empty is a normal intermediate state, not a malformation.
+  assert.deepEqual([...loadTaxonomy('a:\n  - x\nb:\n')], ['x']);
+});

@@ -92,8 +92,15 @@ export function loadTaxonomy(text: string): Set<string> {
     fail('taxonomy.yml is not a mapping of group -> [terms]');
   }
   const terms = new Set<string>();
-  for (const group of Object.values(doc as Record<string, unknown>)) {
-    for (const t of (group as unknown[]) ?? []) terms.add(String(t));
+  for (const [name, group] of Object.entries(doc as Record<string, unknown>)) {
+    if (group === null || group === undefined) continue;
+    // A group written as a nested mapping instead of a list used to reach the
+    // `for...of` below and throw a raw TypeError with a stack — an editing
+    // mistake in a YAML file, reported as if the tool had broken.
+    if (!Array.isArray(group)) {
+      fail(`taxonomy.yml: group '${name}' must be a list of terms, not ${typeof group === 'object' ? 'a nested mapping' : typeof group}`);
+    }
+    for (const t of group) terms.add(String(t));
   }
   if (terms.size === 0) {
     // A freshly scaffolded repo ships this file fully commented out, on purpose:
