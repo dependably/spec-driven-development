@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-08-09
+
+### Added
+- **`sdd doctor` now checks that the generated files exist and match what the installed CLI renders.** This is the check the whole move off a versioned plugin was justified by, and it was the one thing doctor did not do. The original failure was a plugin cache holding 5 of 7 skills with 4 stale while `/plugin` reported healthy; 0.2.0 answered the *stale* half with a version stamp and left the *present* half unguarded. That gap is not hypothetical, because `.claude/` is gitignored in the repos that use this: a fresh clone has a perfectly current `.sddconfig`, a correct version stamp, and no skills at all — and every check doctor performed would have passed while every `sdd-*` skill an agent invoked failed to resolve. The new check runs the same render `sdd update --check` performs, so the two can never disagree about what "current" means, and it reports absent and stale as different findings with different next steps (`sdd init` vs `sdd update`) because a fresh clone is the common case and deserves to be named rather than reported as drift. Shown failing first, in its own test: delete `.claude/` from a configured repo and doctor goes red while `.sddconfig` and the version stamp stay green — the precise combination that was previously silent.
+- **The generated `CLAUDE.md` block now says how to get the skills.** It is the only part of the setup that is committed, which makes it the only thing present in a fresh clone, and it previously described two rules whose implementing skills the reader had no way to obtain — mentioning `sdd doctor` but never `npm i -g @dependably/sdd` or `sdd init`. Setup instructions that live only in generated files cannot bootstrap the generated files. `sdd init` is deliberately not a skill and cannot be one: the skills are its output, so a skill that renders the skills is unreachable in exactly the state where it is needed.
+
+### Fixed
+- **A stray `import` sat above `doctor.ts`'s file header**, pushing the comment that explains the command's rules off the top of the file. Moved into the import block.
+
 ## [0.2.0] - 2026-08-09
 
 ### Changed
