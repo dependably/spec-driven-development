@@ -26,6 +26,7 @@ import {
   SddConfig,
   configPath,
   legacyRagBlock,
+  stripObsoleteKeys,
   readConfig,
   renderConfig
 } from '../config.js';
@@ -360,6 +361,21 @@ export async function init(opts: InitOptions): Promise<number> {
   // from being silently repointed at the localhost default during the move.
   const legacy = exists ? legacyRagBlock(readFileSync(path, 'utf8')) : undefined;
   const migrating = legacy !== undefined && Object.keys(legacy).length > 0;
+  // `sdd_version:` was dropped in 0.6.0. A key nothing reads is exactly the
+  // decoration its removal was about, and a reader cannot tell a dead key from
+  // a live one — so init strips it. `sdd update` deliberately does not: writing
+  // to this committed file is init's business, and keeping that boundary is why
+  // the key could be removed at all.
+  if (exists && !opts.check) {
+    const before = readFileSync(path, 'utf8');
+    const { text, removed } = stripObsoleteKeys(before);
+    if (removed.length > 0) {
+      writeFileSync(path, text);
+      console.log(`wrote  ${CONFIG_FILENAME} — dropped obsolete ${removed.join(', ')}`);
+    }
+  } else if (exists && opts.check && stripObsoleteKeys(readFileSync(path, 'utf8')).removed.length > 0) {
+    console.log(`drift  ${CONFIG_FILENAME} carries obsolete sdd_version (would be dropped)`);
+  }
   // What the file already states. A migration must not re-derive these: the
   // committed values ARE the answer, and re-asking turns a mechanical rewrite
   // into an interrogation that no scripted run can survive.
@@ -403,7 +419,7 @@ export async function init(opts: InitOptions): Promise<number> {
       const resolved = await resolveConfig({ ...opts, repo }, legacy, known);
       // Stamp the CLI that wrote this, so doctor can catch a developer running
       // a different version from the one the index and CI are pinned to.
-      config = { ...resolved.project, sdd_version: packageVersion() };
+      config = resolved.project;
       const rendered = renderConfig(config);
       configChanged = !exists || readFileSync(path, 'utf8') !== rendered;
       if (configChanged && !opts.check) writeFileSync(path, rendered);

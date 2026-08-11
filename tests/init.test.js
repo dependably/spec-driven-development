@@ -219,57 +219,50 @@ test('the scaffolded CI job pins the version of the CLI that scaffolded it', () 
   );
 });
 
-// --- the version stamp -------------------------------------------------------
+// --- the version stamp, removed in 0.6.0 ------------------------------------
 //
-// `doctor` names `sdd update` as the way to record the CLI version, so the
-// command has to actually be able to do it. The surgical part is what matters:
-// a repo's config carries hand-written comments explaining its own endpoint
-// choice, and a version stamp is not a reason to rewrite someone's prose.
+// `sdd_version:` recorded the CLI that last wrote the config so doctor could
+// compare numbers. The rendered CLAUDE.md block and skills already embed the
+// version, so `checkGenerated` detects any version difference by comparing the
+// artefacts — the stronger signal, and the one that does not require writing to
+// a committed file.
 
-test('update stamps sdd_version into a config that has none, changing nothing else', () => {
+test('update never writes to the committed config', () => {
   const dir = scratch();
   assert.equal(sdd(ARGS, dir).code, 0);
-
-  // A config written before versions were stamped, with a hand-edited comment.
-  const stamped = readFileSync(join(dir, '.sddconfig'), 'utf8');
-  const legacy = stamped
-    .replace(/^sdd_version:.*\n?/m, '')
-    .replace('# gitlab | github.', '# We only ever use GitLab here.');
-  writeFileSync(join(dir, '.sddconfig'), legacy);
-
+  const before = readFileSync(join(dir, '.sddconfig'), 'utf8');
   assert.equal(sdd(['update'], dir).code, 0);
-  const after = readFileSync(join(dir, '.sddconfig'), 'utf8');
+  assert.equal(readFileSync(join(dir, '.sddconfig'), 'utf8'), before);
+});
 
+test('the rendered config carries no version key', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  assert.doesNotMatch(readFileSync(join(dir, '.sddconfig'), 'utf8'), /^sdd_version:/m);
+});
+
+test('init strips a pre-0.6.0 sdd_version and leaves everything else intact', () => {
+  const dir = scratch();
+  assert.equal(sdd(ARGS, dir).code, 0);
+  const path = join(dir, '.sddconfig');
+  const clean = readFileSync(path, 'utf8');
+  writeFileSync(path, clean + 'sdd_version: 0.4.1\n');
+
+  const result = sdd(ARGS, dir);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /dropped obsolete sdd_version/);
+  assert.equal(readFileSync(path, 'utf8'), clean);
+});
+
+test('every generated skill carries the version that rendered it', () => {
+  // This is what lets checkGenerated see a CLI upgrade in a repo that has no
+  // CLAUDE.md block to carry it.
+  const dir = scratch();
+  assert.equal(sdd([...ARGS, '--no-claude-md'], dir).code, 0);
   const version = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version;
-  assert.match(after, new RegExp(`^sdd_version: ${version.replace(/\./g, '\\.')}$`, 'm'));
-  // Every other byte survives — including the comment we hand-edited.
-  assert.equal(after.replace(/^sdd_version:.*\n?/m, ''), legacy);
-  assert.match(after, /# We only ever use GitLab here\./);
-});
-
-test('update replaces a stale sdd_version rather than appending a second one', () => {
-  const dir = scratch();
-  assert.equal(sdd(ARGS, dir).code, 0);
-  const path = join(dir, '.sddconfig');
-  writeFileSync(path, readFileSync(path, 'utf8').replace(/^sdd_version:.*$/m, 'sdd_version: 0.0.1'));
-
-  assert.equal(sdd(['update'], dir).code, 0);
-  const after = readFileSync(path, 'utf8');
-  assert.equal(after.match(/^sdd_version:/gm).length, 1);
-  assert.doesNotMatch(after, /0\.0\.1/);
-});
-
-test('update --check reports a missing stamp and writes nothing', () => {
-  const dir = scratch();
-  assert.equal(sdd(ARGS, dir).code, 0);
-  const path = join(dir, '.sddconfig');
-  const before = readFileSync(path, 'utf8').replace(/^sdd_version:.*\n?/m, '');
-  writeFileSync(path, before);
-
-  const result = sdd(['update', '--check'], dir);
-  assert.equal(result.code, 1);
-  assert.match(result.stdout, /drift.*sdd_version/);
-  assert.equal(readFileSync(path, 'utf8'), before);
+  const skill = readFileSync(join(dir, '.claude', 'skills', 'sdd-spec-review', 'SKILL.md'), 'utf8');
+  assert.match(skill, new RegExp(`@dependably/sdd ${version.replace(/\./g, '\\.')}`));
+  assert.equal(existsSync(join(dir, 'CLAUDE.md')), false);
 });
 
 // --- the 0.2.0 rename --------------------------------------------------------
@@ -319,10 +312,12 @@ test('doctor fails when the generated skills are absent, as in a fresh clone', (
   assert.match(result.stdout, /FAIL\s+generated skills and CLAUDE\.md block/);
   assert.match(result.stdout, /fresh clone has none/);
   assert.match(result.stdout, /next: sdd init/);
-  // The config and its version stamp are untouched, which is exactly why no
-  // other check would have caught this.
+  // The committed config is untouched and passes, which is exactly why no other
+  // check would have caught this — and since 0.6.0 there is no version number
+  // to fall back on either, so this check is the only thing standing between a
+  // fresh clone and a silently inert methodology.
   assert.match(result.stdout, /PASS\s+\.sddconfig/);
-  assert.match(result.stdout, /PASS\s+CLI version matches the config/);
+  assert.doesNotMatch(result.stdout, /CLI version matches the config/);
 });
 
 test('doctor distinguishes stale generated files from absent ones', () => {

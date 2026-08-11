@@ -239,8 +239,7 @@ async function runChecks(repo: string): Promise<Check[]> {
     }
     checks.push(checkGitignore(repo));
     checks.push(checkGenerated(repo, config));
-    checks.push(checkVersion(config));
-    return checks;
+      return checks;
   }
 
   if (dev === undefined) {
@@ -255,8 +254,7 @@ async function runChecks(repo: string): Promise<Check[]> {
     }
     checks.push(checkGitignore(repo));
     checks.push(checkGenerated(repo, config));
-    checks.push(checkVersion(config));
-    return checks;
+      return checks;
   }
 
   // A token is the one thing here worth leaking, and the file mode is the only
@@ -433,43 +431,7 @@ async function runChecks(repo: string): Promise<Check[]> {
 
   checks.push(checkGitignore(repo));
   checks.push(checkGenerated(repo, config));
-  checks.push(checkVersion(config));
   return checks;
-}
-
-/**
- * The running CLI against the one that last wrote the config.
- *
- * Everything else in the toolchain pins a version — the ingest image builds
- * against a pinned CLI, the spec-repo CI job runs a pinned `npx`. A globally
- * installed `sdd` is the one link that floats, so a developer can render skills
- * and validate specs under format rules the index was never built with. Nothing
- * else in the system would notice, which is the whole reason this check exists.
- */
-function checkVersion(config: SddConfig): Check {
-  const running = packageVersion();
-  const recorded = config.sdd_version;
-  if (!recorded) {
-    return {
-      status: 'NO SIGNAL',
-      label: 'CLI version matches the config',
-      detail: `running ${running}; .sddconfig records none (written before versions were stamped)`,
-      next: 'run `sdd update` to record the version this repo is configured against'
-    };
-  }
-  if (recorded === running) {
-    return {
-      status: 'PASS',
-      label: 'CLI version matches the config',
-      detail: `${running}`
-    };
-  }
-  return {
-    status: 'FAIL',
-    label: 'CLI version matches the config',
-    detail: `running ${running}, but this repo was configured by ${recorded} — the format rules, rendered skills and chunk boundaries may differ from what the index was built with`,
-    next: `install ${recorded}, or run \`sdd update\` to move the repo to ${running}`
-  };
 }
 
 export async function doctor(opts: DoctorOptions): Promise<number> {

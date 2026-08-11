@@ -615,7 +615,6 @@ scm:
   project: group/project
 spec_repo:
   url: https://forge.example.com/group/spec-repo.git
-sdd_version: 0.4.0              # what `sdd update` stamps; §11
 ```
 
 **Developer half — `~/.config/sdd/config` (or `$XDG_CONFIG_HOME/sdd/config`),
@@ -648,11 +647,19 @@ Four properties are load-bearing:
   to look for and which words to use (MR/`iid` vs. PR/number). GitLab is the
   tested path; on any other value a skill says so rather than quietly assuming
   the semantics match.
-- **Every duplicated fact is cross-checked.** The endpoint and token now exist
-  in two places by design — the developer config and the MCP registration — so
-  `sdd doctor` compares both. Whichever way they drift, the agent and the CLI
-  authenticate as different principals or query different indexes, and the
-  symptom is retrieval that works from one and fails from the other.
+- **Every duplicated fact is cross-checked, and the ones that need not exist are
+  deleted.** The endpoint and token exist in two places by necessity — the
+  developer config and the MCP registration — so `sdd doctor` compares both;
+  whichever way they drift, the agent and the CLI authenticate as different
+  principals or query different indexes, and the symptom is retrieval that works
+  from one and fails from the other. The CLI *version* was a duplicate of the
+  second kind. It was recorded in the config as `sdd_version:` so doctor could
+  compare it against the running binary — but the generated `CLAUDE.md` block and
+  skills already embed the version, so the generated-files check detects any
+  version difference by comparing the artefacts themselves. Two checks, one
+  signal, and the weaker one was the only reason `sdd update` ever wrote to a
+  committed file. Removed in 0.6.0; the pins in CI and the ingest image stay
+  explicit and are bumped deliberately, which is what they are for.
 
 The gitignored working state lives under `.sdd/` (spec working file, scratch).
 Skills read both halves first and fail with a clear message if either is
