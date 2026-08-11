@@ -185,6 +185,40 @@ test('the spec-repo scaffold either copies the template or says it is missing', 
   }
 });
 
+// The scaffolded CI job pins the CLI by version, and the only version it can
+// honestly name is the one that wrote it. A literal in the template goes stale
+// the moment the next release ships — and it went stale at 0.1.0, a version
+// published to no registry at all, so every repo scaffolded from it failed on
+// its first pipeline with `npm error notarget`.
+//
+// CONTRIBUTING states the rule this restores: the CLI owns the format, and a
+// fact duplicated into a template is the bug.
+
+test('the scaffolded CI job pins the version of the CLI that scaffolded it', () => {
+  const dir = join(scratch(), 'new.spec');
+  const result = sdd(['init', '--spec-repo-scaffold', dir], REPO_ROOT);
+  if (!existsSync(join(REPO_ROOT, 'templates', 'spec-repo'))) return;
+  assert.equal(result.code, 0, result.stderr);
+
+  const version = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version;
+  const ci = readFileSync(join(dir, '.gitlab-ci.yml'), 'utf8');
+
+  assert.match(
+    ci,
+    new RegExp(`@dependably/sdd@${version.replace(/\./g, '\\.')}\\b`),
+    `scaffolded CI must pin @dependably/sdd@${version}, got: ${
+      /@dependably\/sdd@\S*/.exec(ci)?.[0] ?? '(no pin found)'
+    }`
+  );
+  // The placeholder must not survive into the scaffold, and no hardcoded
+  // version may reappear in the template.
+  assert.ok(!ci.includes('__SDD_VERSION__'), 'placeholder left unsubstituted');
+  assert.ok(
+    !/@dependably\/sdd@0\.1\.0\b/.test(ci),
+    'the unpublished 0.1.0 pin is back'
+  );
+});
+
 // --- the version stamp -------------------------------------------------------
 //
 // `doctor` names `sdd update` as the way to record the CLI version, so the

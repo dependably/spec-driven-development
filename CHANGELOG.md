@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The spec-repo scaffold pinned a version of this CLI that was never published.** `templates/spec-repo/.gitlab-ci.yml` carried a literal `@dependably/sdd@0.1.0`, and 0.1.0 exists on neither the private feed nor npmjs — only a `0.1.0-dev.13` prerelease ever did. So every repo created with `sdd init --spec-repo-scaffold` failed its own first pipeline on `npm error notarget No matching version found`, and shipped that way through 0.2.0, 0.3.0, 0.4.x and 0.5.0. Found the hard way, by a repo whose first pipeline failed exactly like that. The template now carries a `__SDD_VERSION__` placeholder and `scaffoldSpecRepo` substitutes the version of the CLI doing the scaffolding, which is the only version it can honestly name. A literal was a copy of a fact this CLI owns — the rule CONTRIBUTING already states — and it went stale silently, because nothing in this repo fails when it does: the cost lands on someone else's new repo, days later. `packageVersion()` returning `unknown` now refuses the scaffold before writing anything, rather than emitting a pin that cannot resolve.
+
 ## [0.5.0] - 2026-08-10
 
 ### Added

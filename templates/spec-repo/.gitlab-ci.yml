@@ -8,6 +8,12 @@
 # would let the rules change under an unchanged repo — a spec that passed
 # yesterday failing today with nothing in the diff to explain it. Bump it
 # deliberately, in its own MR.
+#
+# `sdd init --spec-repo-scaffold` substitutes the version of the CLI that wrote
+# this file. The template carries a placeholder rather than a literal because a
+# literal is a copy of a fact the CLI owns: it goes stale on the next release,
+# and silently, since nothing here fails until someone scaffolds a repo and
+# their first pipeline cannot resolve the version.
 
 stages: [validate]
 
@@ -16,7 +22,7 @@ validate-specs:
   image: node:22-alpine
   script:
     # every spec parses; edges, supersession, and taxonomy terms all resolve
-    - npx --yes @dependably/sdd@0.1.0 validate . --strict
+    - npx --yes @dependably/sdd@__SDD_VERSION__ validate . --strict
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
