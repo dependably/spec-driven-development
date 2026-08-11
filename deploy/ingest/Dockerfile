@@ -9,7 +9,7 @@ FROM node:22-bookworm-slim AS sdd
 # Pinned deliberately. A floating version would let the format rules — and with
 # them the chunk boundaries the live index was built on — change under a running
 # index, with nothing in this repo recording that it happened.
-ARG SDD_VERSION=0.4.1
+ARG SDD_VERSION=0.6.0
 
 # INTERIM — the CLI comes from this repo's own build output, handed in as the
 # `sdd-dist` build context (see `additional_contexts` in docker-compose.yml),
