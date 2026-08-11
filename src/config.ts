@@ -38,14 +38,6 @@ export interface SddConfig {
   spec_repo: {
     url: string;
   };
-  /**
-   * The CLI version that last wrote this file. Recorded because everything else
-   * in the toolchain pins one — the ingest image, the spec-repo CI job — and a
-   * globally installed `sdd` does not. Without this, a developer on a newer CLI
-   * renders skills and validates specs under different format rules than the
-   * index was built with, and nothing notices.
-   */
-  sdd_version?: string;
 }
 
 export const CONFIG_DEFAULTS = {
@@ -102,12 +94,7 @@ spec_repo:
   # clone URL for it (ssh rather than https), set spec_repo_url in your own
   # config instead of editing this line.
   url: ${scalar(config.spec_repo.url)}
-
-# The CLI version that last wrote this file. \`sdd doctor\` compares it against
-# the CLI you are running: the ingest image and the spec-repo CI job both pin a
-# version, so a developer on a different one renders skills and validates specs
-# under format rules the index was not built with. Bump it with \`sdd update\`.
-${config.sdd_version ? `sdd_version: ${scalar(config.sdd_version)}\n` : ''}`;
+`;
 }
 
 function requireString(source: Record<string, unknown>, section: string, key: string): string {
@@ -183,17 +170,7 @@ export function parseConfig(text: string): SddConfig {
       type: requireString(scm, 'scm', 'type'),
       project: requireString(scm, 'scm', 'project')
     },
-    spec_repo: { url: requireString(specRepo, 'spec_repo', 'url') },
-    // Absent on a config written before versions were recorded — that is a
-    // missing datum, not a malformed file, so doctor reports it as unknown
-    // rather than failing the parse.
-    // Spread rather than assign `undefined`: an absent key and a key explicitly
-    // set to undefined are the same fact, and only one of them survives a
-    // round-trip through YAML. An empty value counts as absent too — it must not
-    // become a version string that can never match anything.
-    ...(typeof root['sdd_version'] === 'string' && root['sdd_version'].trim() !== ''
-      ? { sdd_version: root['sdd_version'].trim() }
-      : {})
+    spec_repo: { url: requireString(specRepo, 'spec_repo', 'url') }
   };
 }
 
@@ -222,25 +199,30 @@ export function readConfig(repo: string): SddConfig {
 }
 
 /**
- * Rewrite just the `sdd_version:` key, leaving every other byte alone.
+ * `sdd_version:` was dropped in 0.6.0. It recorded the CLI that last wrote the
+ * file so `sdd doctor` could compare versions — but the rendered CLAUDE.md block
+ * and skills already embed the version, so `checkGenerated` detected any version
+ * difference by comparing the artefacts themselves. The number was the weaker
+ * signal of the two, and keeping it in sync was the only reason `sdd update`
+ * ever wrote to this committed file.
  *
- * Deliberately not a `renderConfig()` round-trip. This file is committed and
- * hand-edited — a repo's copy carries comments explaining *its* choices — and
- * re-rendering would silently replace them with the generic template text. A
- * version stamp is not a reason to rewrite someone's prose.
- *
- * The key is matched only at column 0, so an indented `sdd_version:` nested
- * under another section, or one mentioned inside a `#` comment, is left as-is
- * rather than being mistaken for the real one.
+ * Left-over keys are stripped on the next `sdd init` rather than tolerated: a
+ * key nothing reads is exactly the decoration this removal is about, and a
+ * reader cannot tell a dead key from a live one.
  */
-export function stampVersionText(text: string, version: string): string {
-  const line = `sdd_version: ${scalar(version)}`;
-  const existing = /^sdd_version:[ \t]*.*$/m;
-  if (existing.test(text)) return text.replace(existing, line);
-  // Appended with no blank-line separator, so stamping a freshly rendered config
-  // reproduces `renderConfig`'s own layout byte for byte — there, the key sits
-  // directly under the comment block that explains it. It also keeps the
-  // promise this function exists for: the only new bytes are the key itself.
-  const prefix = text === '' || text.endsWith('\n') ? '' : '\n';
-  return `${text}${prefix}${line}\n`;
+export function stripObsoleteKeys(text: string): { text: string; removed: string[] } {
+  const removed: string[] = [];
+  let out = text;
+  // Match the key at column 0 only, plus the comment block immediately above it
+  // that exists solely to explain it — leaving that behind would be worse than
+  // leaving the key.
+  const withComment =
+    /(?:^# The CLI version that last wrote this file\.[\s\S]*?Bump it with `sdd update`\.\n)?^sdd_version:[ \t]*.*\n?/m;
+  if (withComment.test(out)) {
+    out = out.replace(withComment, '');
+    removed.push('sdd_version');
+  }
+  // A trailing run of blank lines left by the removal.
+  out = out.replace(/\n{3,}$/, '\n');
+  return { text: out, removed };
 }

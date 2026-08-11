@@ -62,15 +62,19 @@ ingest image builds against a pinned CLI and the spec-repo CI job runs a pinned
 the character cap — are versioned. A global `sdd` is the one link in that chain
 that floats.
 
-So `sdd init` records the version that configured the repo in `.sddconfig`,
-and `sdd doctor` fails when the CLI you are running disagrees:
+So every generated file carries the version that rendered it, and `sdd doctor`
+fails when what is on disk is not what your CLI would write now:
 
 ```
-FAIL  CLI version matches the config — running 0.4.0, but this repo was
-      configured by 0.1.0 — the format rules, rendered skills and chunk
-      boundaries may differ from what the index was built with
-      next: install 0.1.0, or run `sdd update` to move the repo to 0.4.0
+FAIL  generated skills and CLAUDE.md block — what is on disk differs from
+      what this CLI version renders
+      next: sdd update  (`sdd update --check` shows the drift)
 ```
+
+That compares the artefacts rather than a recorded number, so it catches a stale
+render for any reason, not only a version change. (Before 0.6.0 there was also an
+`sdd_version:` key in `.sddconfig` and a separate check on it — two checks for
+one signal. `sdd init` strips the key if it finds it.)
 
 Pin explicitly if you want that guaranteed rather than merely detected:
 
