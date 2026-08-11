@@ -118,7 +118,7 @@ export function generateAgentFiles(
 
   if (opts.claudeMd) {
     const path = join(repo, CLAUDE_MD);
-    const block = renderBlock(config, packageVersion());
+    const block = renderBlock(config);
     const existing = existsSync(path) ? readFileSync(path, 'utf8') : '';
     // findBlock throws on malformed markers; the caller reports that rather than
     // rewriting a file whose boundaries it cannot establish.
