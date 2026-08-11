@@ -32,11 +32,11 @@
 # PROTECTED REFS. `main` is protected (push: no one, merge: developers+), so every
 # change lands through a merge request.
 #
-# `v*` SHOULD be in Protected Tags, but note what that does and does not buy today.
-# It controls who can cut a release tag. It does not currently gate the publish
-# credential, because publishing falls back to REGISTRY_KEY, which is exposed to
-# unprotected refs (see `.publish_auth`). Protecting the tag only becomes a
-# credential boundary once a protected REGISTRY_PUBLISH_KEY exists.
+# `v*` MUST be in Protected Tags. It controls who can cut a release tag, and it is
+# now also the credential boundary: publishing requires REGISTRY_PUBLISH_KEY, a
+# protected + masked variable with no fallback (see `.publish_auth`), so GitLab
+# exposes it only on protected refs. If `v*` is not protected, the publish job fails
+# closed on an empty variable rather than falling back to a weaker credential.
 
 workflow:
   rules:
@@ -92,40 +92,37 @@ stages:
     exit 1
   fi
 
-# Publish-side credentials: REGISTRY_PUBLISH_KEY when it exists, otherwise
-# REGISTRY_KEY — which is what this project actually has today, and what the
-# other npm publishers (checker-npm, dependably-mcp) use.
+# Publish-side credentials. REGISTRY_PUBLISH_KEY is PROTECTED + MASKED and carries
+# publish:npm; it is the only credential accepted for a write.
 #
-# The preference order is not decoration. REGISTRY_KEY is exposed to unprotected
-# refs here — demonstrated, not assumed: pipeline 5331 ran on an MR branch and
-# its `npm ci` succeeded, which is only possible if the variable is in scope
-# there. An MR pipeline runs code authored in the merge request, so anyone who
-# can open an MR can read this token, and with it publish to the registry the
-# whole suite resolves through. Registry versions are immutable, so a bad
-# publish cannot be taken back — only superseded.
+# There is deliberately no fallback to REGISTRY_KEY. That token is exposed to
+# unprotected refs — demonstrated, not assumed: an MR-branch pipeline's `npm ci`
+# succeeds, which is only possible if the variable is in scope there. An MR pipeline
+# runs code authored in the merge request, so anyone who can open an MR can read it.
+# It is now also scoped read-only on the registry, so it could not complete a publish
+# even if it were offered here — a fallback would only convert this legible failure
+# into an opaque 403 mid-upload. Registry versions are immutable, so a bad publish
+# cannot be taken back, only superseded.
 #
-# That is a deliberate, accepted trade for now: publishing has to work, and the
-# alternative is a token that does not exist. To close it later, create
-# REGISTRY_PUBLISH_KEY as a PROTECTED + MASKED variable scoped to publish, and
-# this picks it up with no change here — a protected variable is invisible to a
-# feature-branch pipeline even when that branch fully controls the job script.
+# A protected variable is invisible to a feature-branch pipeline even when that branch
+# fully controls the job script, so the guard and the token scope are independent
+# controls and neither is relied on alone.
+#
+# The read-back after a publish uses REGISTRY_KEY instead: a publish-scoped token is
+# not a read credential, and verifying with the same token you wrote with is a weaker
+# check than verifying with the one consumers actually use.
 #
 # The `/npm/` suffix is load-bearing twice over: REGISTRY_URL is the instance BASE
 # url, a PUT to the bare host lands in the SPA/API fallback and 405s, and the
 # authToken nerf-dart must carry the same path or npm never attaches the token.
 .publish_auth: &publish_auth |
-  PUBLISH_KEY="${REGISTRY_PUBLISH_KEY:-${REGISTRY_KEY:-}}"
-  if [ -n "${REGISTRY_PUBLISH_KEY:-}" ]; then
-    echo "Publishing with REGISTRY_PUBLISH_KEY (publish-scoped, protected)."
-  elif [ -n "${REGISTRY_KEY:-}" ]; then
-    echo "NOTE: REGISTRY_PUBLISH_KEY is not set — publishing with REGISTRY_KEY."
-    echo "      That token is readable by any merge-request pipeline; see the comment above."
-  fi
-  if [ -z "${REGISTRY_URL:-}" ] || [ -z "$PUBLISH_KEY" ]; then
-    echo "ERROR: REGISTRY_URL and one of REGISTRY_PUBLISH_KEY / REGISTRY_KEY must be set — refusing to publish." >&2
-    echo "If they are set and still empty here, this ref is not protected: add 'v*' to Protected Tags." >&2
+  if [ -z "${REGISTRY_URL:-}" ] || [ -z "${REGISTRY_PUBLISH_KEY:-}" ] || [ -z "${REGISTRY_KEY:-}" ]; then
+    echo "ERROR: REGISTRY_URL, REGISTRY_PUBLISH_KEY and REGISTRY_KEY must all be set — refusing to publish." >&2
+    echo "REGISTRY_PUBLISH_KEY must be Protected + Masked. If it is set and still empty here," >&2
+    echo "this ref is not protected: add 'v*' to Protected Tags." >&2
     exit 1
   fi
+  echo "Publishing with REGISTRY_PUBLISH_KEY (publish-scoped, protected); reading back with REGISTRY_KEY."
   REGISTRY_HOST=$(printf '%s' "$REGISTRY_URL" | sed -E 's#^https?://##; s#/+$##')
   NPM_REGISTRY="${REGISTRY_URL%/}/npm/"
   # No `always-auth`: the sibling pipelines carry it, but it is an npm 6 legacy
@@ -136,8 +133,11 @@ stages:
   # against an auth-required registry: publish and the `npm view` read-back both
   # authenticate without it, and both fail closed with no token at all.
   {
-    echo "//${REGISTRY_HOST}/npm/:_authToken=${PUBLISH_KEY}"
+    echo "//${REGISTRY_HOST}/npm/:_authToken=${REGISTRY_PUBLISH_KEY}"
   } > "$CI_PROJECT_DIR/.npmrc.publish"
+  {
+    echo "//${REGISTRY_HOST}/npm/:_authToken=${REGISTRY_KEY}"
+  } > "$CI_PROJECT_DIR/.npmrc.read"
   # npm's verbose log carries the request Authorization header, and the job log is
   # retained and broadly readable. Everything from a failed publish goes through
   # this first — defence in depth, even though the variable is masked.
@@ -464,7 +464,7 @@ publish:
     # A bare `npm publish` success can be a false positive against a non-registry
     # endpoint that 200s the PUT. The read-back is what proves it is really live.
     - echo "Verifying $PKG is live on the registry…"
-    - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.publish"
+    - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.read"
     # The read-back above asks for an EXACT version, so it proves the tarball
     # landed and says nothing about where `latest` points. That distinction is
     # not academic: this job publishes with no --tag precisely so npm moves
@@ -474,7 +474,7 @@ publish:
     - |
       VERSION=$(node -p "require('./package.json').version")
       LATEST=$(npm view "@dependably/sdd" dist-tags.latest --registry "$NPM_REGISTRY" \
-                 --userconfig "$CI_PROJECT_DIR/.npmrc.publish")
+                 --userconfig "$CI_PROJECT_DIR/.npmrc.read")
       if [ "$LATEST" != "$VERSION" ]; then
         echo "ERROR: published $VERSION but dist-tag latest is '$LATEST' — installers would not get this release." >&2
         exit 1
@@ -482,7 +482,7 @@ publish:
       echo "✓ dist-tag latest -> $LATEST"
     - echo "✓ $PKG published and verified on $NPM_REGISTRY"
   after_script:
-    - rm -f "$CI_PROJECT_DIR/.npmrc.publish"
+    - rm -f "$CI_PROJECT_DIR/.npmrc.publish" "$CI_PROJECT_DIR/.npmrc.read"
 
 # Internal-testing publish to our own registry, from main.
 #
@@ -520,10 +520,10 @@ publish-dev:
     - echo "Publishing $TARBALL ($PKG, dist-tag dev) to $NPM_REGISTRY"
     - npm_publish_verified "$TARBALL" --tag dev
     - echo "Verifying $PKG is live on the registry…"
-    - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.publish"
+    - npm view "$PKG" version --registry "$NPM_REGISTRY" --userconfig "$CI_PROJECT_DIR/.npmrc.read"
     - echo "✓ $PKG published (dist-tag dev) and verified on $NPM_REGISTRY"
   after_script:
-    - rm -f "$CI_PROJECT_DIR/.npmrc.publish"
+    - rm -f "$CI_PROJECT_DIR/.npmrc.publish" "$CI_PROJECT_DIR/.npmrc.read"
 
 # Mirror the default branch + tags to the public GitHub repo, which then runs its
 # own pipeline and publishes to PUBLIC npm with provenance. Manual, last stage,
