@@ -234,12 +234,46 @@ async function resolveConfig(
   };
 }
 
+/**
+ * The token the scaffold template carries where a version belongs.
+ *
+ * The scaffolded CI job pins the CLI by version, and the only version it can
+ * honestly name is the one that wrote it. A literal in the template is a copy
+ * of a fact the CLI owns, and it goes stale on the next release — silently,
+ * because nothing in this repo fails until somebody scaffolds and their first
+ * pipeline cannot resolve the pin. It had been stale at `0.1.0`, a version
+ * published to no registry at all.
+ */
+const SCAFFOLD_VERSION_TOKEN = '__SDD_VERSION__';
+
+/** Replace the version token throughout a freshly written scaffold. */
+function stampScaffoldVersion(dest: string, version: string): void {
+  for (const entry of readdirSync(dest, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes(SCAFFOLD_VERSION_TOKEN)) continue;
+    writeFileSync(path, text.replaceAll(SCAFFOLD_VERSION_TOKEN, version));
+  }
+}
+
 function scaffoldSpecRepo(dir: string): number {
   const source = templatePath('spec-repo');
   if (!existsSync(source)) {
     console.error(
       `sdd: this build ships no spec-repo template (looked in ${source}) — ` +
         'reinstall @dependably/sdd'
+    );
+    return 2;
+  }
+  // Checked before anything is written: a scaffold pinned to `@unknown` would
+  // look fine here and fail on the new repo's first pipeline, which is the
+  // failure this whole substitution exists to prevent.
+  const version = packageVersion();
+  if (version === 'unknown') {
+    console.error(
+      'sdd: this build cannot read its own version, so the scaffold would pin ' +
+        'a version that does not exist — reinstall @dependably/sdd'
     );
     return 2;
   }
@@ -250,7 +284,8 @@ function scaffoldSpecRepo(dir: string): number {
   }
   mkdirSync(dest, { recursive: true });
   cpSync(source, dest, { recursive: true });
-  console.log(`wrote  spec-repo scaffold into ${dest}`);
+  stampScaffoldVersion(dest, version);
+  console.log(`wrote  spec-repo scaffold into ${dest} (CI pinned to sdd ${version})`);
   console.log('');
   console.log('Next:');
   console.log(`  1. edit ${join(dest, 'taxonomy.yml')} — it ships as a prompt, not a default;`);
