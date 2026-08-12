@@ -16,7 +16,7 @@ before reporting.
 Please report security issues **privately** — do not open a public issue for an
 unfixed vulnerability.
 
-- Preferred: open a [GitHub private security advisory](https://github.com/dependably/sdd/security/advisories/new).
+- Preferred: open a [GitHub private security advisory](https://github.com/dependably/spec-driven-development/security/advisories/new).
 - Or email **michael@dependably.ca** with `[security] sdd` in the subject.
 
 Please include a description, affected version, and a minimal reproduction (a

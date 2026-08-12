@@ -15,8 +15,8 @@ Thanks for your interest in improving `@dependably/sdd`.
 ## Getting started
 
 ```bash
-git clone https://github.com/dependably/sdd.git
-cd sdd
+git clone https://github.com/dependably/spec-driven-development.git
+cd spec-driven-development
 npm install
 npm run setup:hooks   # enable the pre-commit hook (lint + build, tests advisory)
 ```
@@ -54,59 +54,26 @@ npm run build         # tsc -> dist/ (prebuild wipes dist/)
 ## Pull requests
 
 1. Branch off `main` (`fix/…`, `feat/…`, `chore/…`). `main` is protected — every
-   change lands through a merge request, including a version bump.
+   change lands through a pull request, including a version bump.
 2. Keep the change focused; include tests and a clear description.
 3. Ensure lint + build + tests are green. CI runs the same gate plus a secret
    scan and a Node matrix (22, 24).
 
-## Releases and registries
+## Releases
 
-The package goes to two registries, and they are not interchangeable:
-
-| Registry | What lands there | Published by |
-|---|---|---|
-| `dependably.northwardlabs.ca` | Our own instance, dogfooded — the release under `latest`, plus `<version>-dev.<pipeline-iid>.<sha>` builds under the `dev` dist-tag | GitLab CI (`publish`, `publish-dev`) |
-| `npmjs.org` | The public release, with provenance | The GitHub mirror's workflow |
-
-Releases are tag-driven: merge the version bump, then push `vX.Y.Z` on `main`.
-Both publish jobs and the mirror job appear as manual gates on that tag's
-pipeline, in that order — the internal registry is served before the public one.
-
-Install an internal build deliberately:
+Releases are tag-driven: after the version-bump PR lands on `main`, a maintainer
+pushes the matching `vX.Y.Z` tag. The [CI workflow](.github/workflows/ci.yml)
+asserts the tag matches `package.json`, builds and packs **once**, creates the
+GitHub Release with the tarball and a signed SLSA build provenance attestation,
+and publishes the same bytes to npm with provenance. Verify what shipped:
 
 ```bash
-npm install @dependably/sdd@dev --registry https://dependably.northwardlabs.ca/npm/
+gh attestation verify dependably-sdd-X.Y.Z.tgz -R dependably/spec-driven-development
 ```
 
-`latest` is never moved by a `dev` publish, so a plain install cannot pick one up.
-
-### CI/CD variables
-
-| Variable | Scope | Used for |
-|---|---|---|
-| `REGISTRY_URL` | unprotected | Instance base URL; the npm registry is `$REGISTRY_URL/npm/` |
-| `REGISTRY_KEY` | unprotected, masked | Restoring dependencies, and — today — publishing too. Unprotected so MR pipelines can resolve through the private feed, which means **every merge request can read it** |
-| `REGISTRY_PUBLISH_KEY` | **protected**, masked | Optional, and not currently set. If it exists, the publish jobs prefer it automatically; see the note below |
-| `dependencyTrack_url` / `dependencyTrack_token` | protected | SBOM upload |
-| `SONAR_HOST_URL` / `SONAR_TOKEN` | protected | SonarQube (default branch only). The job's rule requires `SONAR_TOKEN`, so an unset token means the scan silently does not run at all — no job appears in the pipeline. The project key is **not** a variable; it lives in `sonar-project.properties` |
-| `GITHUB_MIRROR_TOKEN` / `GITHUB_MIRROR_REPO` | protected | Pushing to the public GitHub mirror |
-
-### A known, accepted risk in the publish path
-
-Publishing currently uses `REGISTRY_KEY`, the same token used to restore. That
-token is exposed to unprotected refs — a merge-request pipeline's `npm ci`
-resolves through the private feed, which only works because the variable is in
-scope there. An MR pipeline runs code authored in the merge request, so **anyone
-who can open a merge request can read the token and publish to the registry the
-rest of the suite installs from**, and registry versions are immutable, so a bad
-publish can only be superseded, never withdrawn.
-
-This is accepted for now because the alternative is a token that does not exist.
-To close it, create `REGISTRY_PUBLISH_KEY` as a **protected + masked** variable
-scoped to publish; the publish jobs already prefer it when present, so no
-pipeline change is needed. Protecting `v*` in **Protected Tags** is worth doing
-regardless — it controls who can cut a release — but it only becomes a
-credential boundary once that separate token exists.
+```bash
+npm audit signatures
+```
 
 ## Reporting security issues
 

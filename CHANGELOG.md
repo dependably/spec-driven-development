@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The public GitHub home is `github.com/dependably/spec-driven-development`, and every reference now agrees.** `package.json` (`repository`, `homepage`, `bugs`), `SECURITY.md`'s advisory link, both CI files, and the spec-repo template's footer link — which previously pointed at a repo that never existed — all name the same URL. `CONTRIBUTING.md` is rewritten for the public repo: it documents the GitHub pull-request flow and the tag-driven npm release with provenance, and no longer describes internal registries or CI variables that an external contributor can neither reach nor use. Also dropped `package.json`'s `main` field — nothing imports this package as a library; `bin` is the only entry point.
+
 ## [0.6.1] - 2026-08-11
 
 ### Changed

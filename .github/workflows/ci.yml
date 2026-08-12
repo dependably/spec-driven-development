@@ -1,4 +1,4 @@
-# CI for @dependably/sdd (https://github.com/dependably/sdd).
+# CI for @dependably/sdd (https://github.com/dependably/spec-driven-development).
 #
 # This is the authoritative pipeline for the package: lint, tests, build, SBOM,
 # and a tag-driven release to the PUBLIC npm registry. It deliberately uses the
@@ -169,7 +169,8 @@ jobs:
   #
   #   1. actions/attest-build-provenance signs the packed *.tgz and stores the
   #      attestation in GitHub (repo "Attestations" tab; verify with
-  #      `gh attestation verify <tarball> -R dependably/sdd`). This produces a
+  #      `gh attestation verify <tarball> -R dependably/spec-driven-development`).
+  #      This produces a
   #      signed release regardless of which registry the tarball is pushed to.
   #
   #   2. `npm publish --provenance` additionally records sigstore provenance on
@@ -240,7 +241,7 @@ jobs:
         run: |
           set -eu
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            if [ "${{ github.repository }}" = "dependably/sdd" ]; then
+            if [ "${{ github.repository }}" = "dependably/spec-driven-development" ]; then
               echo "::error::NPM_TOKEN is not available — cannot publish this release to npm."
               exit 1
             fi
@@ -284,7 +285,7 @@ jobs:
       # Production-dependency SBOM: pull the exact bytes the `sbom` job produced, sign
       # them with the same keyless OIDC/sigstore flow, and attach the SBOM plus its
       # sigstore bundle to the Release so consumers can verify what shipped:
-      #   gh attestation verify sbom.json -R dependably/sdd
+      #   gh attestation verify sbom.json -R dependably/spec-driven-development
       - name: Download SBOM
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:

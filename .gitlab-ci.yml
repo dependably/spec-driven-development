@@ -9,7 +9,7 @@
 #                                  whole suite resolves its dependencies through,
 #                                  so shipping to it is also a live exercise of it.
 #   npmjs.org                    — the public release. Published only from the
-#                                  GitHub mirror (github.com/dependably/sdd), by
+#                                  GitHub mirror (github.com/dependably/spec-driven-development), by
 #                                  that repo's workflow, with provenance. Same
 #                                  arrangement as npm-check.
 #
@@ -551,7 +551,7 @@ publish-github:
       set -eu
       if [ -z "${GITHUB_MIRROR_TOKEN:-}" ] || [ -z "${GITHUB_MIRROR_REPO:-}" ]; then
         echo "ERROR: GITHUB_MIRROR_TOKEN and GITHUB_MIRROR_REPO must be set as CI/CD variables." >&2
-        echo "       GITHUB_MIRROR_REPO looks like 'dependably/sdd'." >&2
+        echo "       GITHUB_MIRROR_REPO looks like 'dependably/spec-driven-development'." >&2
         exit 1
       fi
       # Credential lives only in this one process's argv; never written to a file

@@ -98,4 +98,4 @@ Retrieval excludes `superseded` and `withdrawn` specs by default — similarity
 search has no sense of recency, so a replaced idea would otherwise compete with
 the one that replaced it.
 
-[sdd]: https://github.com/michaelhiland/spec-driven-development
+[sdd]: https://github.com/dependably/spec-driven-development
