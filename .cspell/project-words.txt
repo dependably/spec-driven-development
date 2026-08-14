@@ -39,6 +39,7 @@ backfilling
 npmjs
 lockfile
 lockfiles
+packument
 devdependency
 devdependencies
 tsconfig
