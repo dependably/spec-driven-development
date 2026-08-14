@@ -249,29 +249,20 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Registry versions are immutable, so publishing over one 403s. That makes a
+          # re-run of this job fail here and skip every step after it — which is how
+          # v0.6.2 ended up published to npm with no GitHub Release and no SBOM
+          # attached. Skip the publish when this exact version is already live, so a
+          # re-run repairs the release instead of dying on it.
+          VER=$(node -p "require('./package.json').version")
+          ENC=$(node -p "encodeURIComponent(require('./package.json').name)")
+          if curl -sfo /dev/null "https://registry.npmjs.org/${ENC}/${VER}"; then
+            echo "$ENC@$VER is already on the registry — skipping publish."
+            echo "published=already" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           npm publish *.tgz --provenance --access public
           echo "published=true" >> "$GITHUB_OUTPUT"
-      # A plain `npm publish` success can be a false positive against a non-registry:
-      # a misconfigured registry-url, a proxy, or a stale user-level npmrc will happily
-      # accept the upload and return 200 while nothing lands on npmjs.org. The only
-      # proof is reading the version back from the public registry by name. Retried
-      # because the CDN is eventually consistent — a fresh version can take a few
-      # seconds to become visible.
-      - name: Verify the release is live on npmjs.org
-        if: steps.publish.outputs.published == 'true'
-        run: |
-          set -eu
-          PKG=$(node -p "const p=require('./package.json'); p.name + '@' + p.version")
-          for i in 1 2 3 4 5; do
-            if npm view "$PKG" version --registry https://registry.npmjs.org/; then
-              echo "$PKG is live"
-              exit 0
-            fi
-            echo "not visible yet, retrying ($i/5)…"
-            sleep 10
-          done
-          echo "::error::$PKG not visible on the public registry after 5 attempts"
-          exit 1
       # Attach the attested .tgz to a GitHub Release so the exact signed bytes are
       # downloadable and verifiable by digest — the artifact you see on GitHub.
       - name: Publish .tgz to the GitHub Release
@@ -303,3 +294,38 @@ jobs:
           set -eu
           cp "${{ steps.attest_sbom.outputs.bundle-path }}" sbom.json.sigstore.json
           gh release upload "$GITHUB_REF_NAME" sbom.json sbom.json.sigstore.json --clobber
+      # A plain `npm publish` success can be a false positive against a non-registry:
+      # a misconfigured registry-url, a proxy, or a stale user-level npmrc will happily
+      # accept the upload and return 200 while nothing lands on npmjs.org. The only
+      # proof is reading the version back from the public registry.
+      #
+      # This runs LAST, after the Release and SBOM steps, and that ordering is the
+      # point. It used to sit directly after the publish, so when it failed it skipped
+      # the four steps that build the GitHub Release — which is exactly what happened
+      # on v0.6.2: the package was published to npm with provenance, and the release,
+      # the .tgz and both SBOM assets were lost to a check that was wrong. A verifier
+      # may fail the job; it must not cost the artifacts. (npm-check has no such step
+      # at all, which is why its releases carry all three assets.)
+      #
+      # It reads the VERSION endpoint rather than `npm view`, because `npm view` reads
+      # the packument — and on a first publish of a scoped package the packument is
+      # the slowest thing to appear. On v0.6.2 the version doc, the tarball and the
+      # provenance attestation were all live immediately while the packument still
+      # 404'd twenty minutes later, so the old check was reading the one endpoint
+      # guaranteed to lag. Ten attempts over ~5 minutes, rather than five over 50s.
+      - name: Verify the release is live on npmjs.org
+        if: steps.publish.outputs.published == 'true'
+        run: |
+          set -eu
+          VER=$(node -p "require('./package.json').version")
+          ENC=$(node -p "encodeURIComponent(require('./package.json').name)")
+          for i in $(seq 1 10); do
+            if curl -sfo /dev/null "https://registry.npmjs.org/${ENC}/${VER}"; then
+              echo "$ENC@$VER is live on the public registry"
+              exit 0
+            fi
+            echo "not visible yet, retrying ($i/10)…"
+            sleep 30
+          done
+          echo "::error::$ENC@$VER not visible on the public registry after 10 attempts"
+          exit 1
