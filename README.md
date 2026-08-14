@@ -62,7 +62,7 @@ ingest image builds against a pinned CLI and the spec-repo CI job runs a pinned
 the character cap — are versioned. A global `sdd` is the one link in that chain
 that floats.
 
-So every generated file carries the version that rendered it, and `sdd doctor`
+So every rendered skill carries the version that rendered it, and `sdd doctor`
 fails when what is on disk is not what your CLI would write now:
 
 ```
@@ -76,10 +76,15 @@ render for any reason, not only a version change. (Before 0.6.0 there was also a
 `sdd_version:` key in `.sddconfig` and a separate check on it — two checks for
 one signal. `sdd init` strips the key if it finds it.)
 
+The version stamp lives in the rendered skills under `.claude/skills/`, which
+adopting repos normally gitignore, and deliberately **not** in the `CLAUDE.md`
+block, which is committed: stamping a committed file would produce a diff to
+review on every upgrade that says nothing about the repo.
+
 Pin explicitly if you want that guaranteed rather than merely detected:
 
 ```bash
-npx @dependably/sdd init
+npx @dependably/sdd@0.6.2 init
 ```
 
 `sdd init` asks where your RAG is and for its token, then writes **two** files,

@@ -9,7 +9,7 @@
 #                                  whole suite resolves its dependencies through,
 #                                  so shipping to it is also a live exercise of it.
 #   npmjs.org                    — the public release. Published only from the
-#                                  GitHub mirror (github.com/dependably/sdd), by
+#                                  GitHub mirror (github.com/dependably/spec-driven-development), by
 #                                  that repo's workflow, with provenance. Same
 #                                  arrangement as npm-check.
 #
@@ -68,10 +68,12 @@ stages:
 # variable — can resolve dependencies through the mirror. An MR that exfiltrates
 # it gains read access, not the ability to overwrite a published package.
 #
-# HARD-FAILS on an empty value rather than falling back to public: the lockfile
-# resolves every one of its entries against the private host, so a silent
-# fallback would either 404 or, worse, resolve a same-named package from
-# somewhere else. (GitHub Actions intentionally stays on public npm; see
+# HARD-FAILS on an empty value rather than falling back to public. The lockfile
+# resolves against registry.npmjs.org (so a fresh public clone installs with no
+# credentials), and npm rewrites those URLs to whatever `registry=` is set to —
+# which is exactly why the empty check matters: without it the job would silently
+# restore from public npm instead of the mirror, resolving a same-named package
+# from somewhere else. (GitHub Actions intentionally stays on public npm; see
 # .github/workflows/ci.yml.) Same shape as dependably-community's
 # `.private-registry-setup`, minus the NuGet half this repo has no use for.
 #
@@ -551,7 +553,7 @@ publish-github:
       set -eu
       if [ -z "${GITHUB_MIRROR_TOKEN:-}" ] || [ -z "${GITHUB_MIRROR_REPO:-}" ]; then
         echo "ERROR: GITHUB_MIRROR_TOKEN and GITHUB_MIRROR_REPO must be set as CI/CD variables." >&2
-        echo "       GITHUB_MIRROR_REPO looks like 'dependably/sdd'." >&2
+        echo "       GITHUB_MIRROR_REPO looks like 'dependably/spec-driven-development'." >&2
         exit 1
       fi
       # Credential lives only in this one process's argv; never written to a file

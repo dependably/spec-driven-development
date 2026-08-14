@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-08-13
+
+### Fixed
+- **`package-lock.json` resolved every one of its 340 entries against the private registry, so nobody outside the network could install this package or run its CI.** Each `resolved` URL named `dependably.northwardlabs.ca`, which answers `401` with a `Bearer` challenge to an anonymous client. npm does not silently reroute a non-default host, so a clean clone died on `EALLOWREMOTE — Refusing to fetch "yaml@https://dependably.northwardlabs.ca/npm/tarballs/yaml/yaml-2.9.0.tgz"`. Every job in `.github/workflows/ci.yml` opens with `npm ci`, so the public pipeline — lint, spelling, test, build, sbom, release — was red on the first push, and the workflow's own header promised the opposite: "no private registry, no secrets required … so it works for forks and external contributors out of the box". The lockfile is regenerated against `registry.npmjs.org` and now matches dependably-community, whose lockfile has always been fully public. This changes hosts, not bytes: `yaml`'s integrity is `sha512-2AvhNX3mb8zd6Zy7…` before and after, and `lockfileVersion` stays `3`. The one `@dependably`-scoped dependency, `npm-check@1.8.0`, is published on npmjs, so no scope rule is needed here. Verified by installing from a fresh cache with no credentials at all: `npm ci` exits 0 and adds 230 packages. The GitLab pipeline is unaffected — npm rewrites `registry.npmjs.org` URLs to whatever `registry=` names, so `.registry_setup` still restores through the private mirror; that comment is corrected to say why the empty-value hard-fail matters now that a public fallback would actually succeed.
+
+### Changed
+- **README: the "pin explicitly" example was not pinned.** It read `npx @dependably/sdd init` — byte-identical to the unpinned quickstart 60 lines above it, so the section demonstrated the opposite of what it said. It previously named `0.1.0` and lost the version somewhere after. It now names the current release.
+- **README: "every generated file carries the version that rendered it" stopped being true in 0.6.1** and was never updated. `renderBlock` deliberately dropped the stamp from the committed `CLAUDE.md` block that release, so the claim overstated what the tool does — in the one paragraph a reader consults to understand how drift is detected. Corrected to "every rendered skill", with a note on why the committed block is deliberately left unstamped.
+
 ## [0.6.1] - 2026-08-11
 
 ### Changed

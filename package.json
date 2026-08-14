@@ -1,6 +1,6 @@
 {
   "name": "@dependably/sdd",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Spec-driven development on RAG \u2014 scaffold a spec repo, validate its format, generate agent instructions, and keep design intent retrievable.",
   "keywords": [
     "spec-driven-development",
@@ -19,17 +19,16 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dependably/sdd.git"
+    "url": "git+https://github.com/dependably/spec-driven-development.git"
   },
-  "homepage": "https://github.com/dependably/sdd#readme",
+  "homepage": "https://github.com/dependably/spec-driven-development#readme",
   "bugs": {
-    "url": "https://github.com/dependably/sdd/issues"
+    "url": "https://github.com/dependably/spec-driven-development/issues"
   },
   "type": "module",
   "bin": {
     "sdd": "dist/cli.js"
   },
-  "main": "dist/cli.js",
   "files": [
     "dist",
     "templates",
