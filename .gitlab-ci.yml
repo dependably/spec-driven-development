@@ -557,7 +557,7 @@ publish-github:
   #      production.cloudfront.docker.com: no such host` — 16 minutes apart, so
   #      not a blip — while the other eight jobs ran from cache. Routing through
   #      the mirror means the fetch happens server-side and the runner never needs
-  #      Docker Hub at all; the digest keeps the image holding GITHUB_MIRROR_TOKEN
+  #      Docker Hub at all; the digest keeps the image holding GITHUB_TOKEN
   #      in its argv from changing under us between releases.
   #   2. alpine/git's ENTRYPOINT is `git`, so the runner's shell wrapper would run
   #      as `git sh ...` and fail. `entrypoint: [""]` clears it. This job has never
@@ -580,14 +580,33 @@ publish-github:
   script:
     - |
       set -eu
-      if [ -z "${GITHUB_MIRROR_TOKEN:-}" ] || [ -z "${GITHUB_MIRROR_REPO:-}" ]; then
-        echo "ERROR: GITHUB_MIRROR_TOKEN and GITHUB_MIRROR_REPO must be set as CI/CD variables." >&2
-        echo "       GITHUB_MIRROR_REPO looks like 'dependably/spec-driven-development'." >&2
-        exit 1
-      fi
-      # Credential lives only in this one process's argv; never written to a file
-      # or echoed. The URL is rebuilt per push rather than stored as a remote.
-      REMOTE="https://x-access-token:${GITHUB_MIRROR_TOKEN}@github.com/${GITHUB_MIRROR_REPO}.git"
-      git push "$REMOTE" "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
-      git push "$REMOTE" "refs/tags/${CI_COMMIT_TAG}"
-      echo "Mirrored ${CI_COMMIT_TAG} to ${GITHUB_MIRROR_REPO}; its pipeline publishes to npm."
+      # GITHUB_TOKEN is the suite-wide name — the same masked variable
+      # dependably-community's build/release-to-github.sh reads. This job used to
+      # invent GITHUB_MIRROR_TOKEN/GITHUB_MIRROR_REPO, which nothing else in the
+      # suite sets, so it failed its own guard on the first tag that reached it
+      # (job 106005) with both variables reported missing at once.
+      : "${GITHUB_TOKEN:?GITHUB_TOKEN must be set (masked CI/CD variable)}"
+      # The destination is a constant, not a CI variable. It is the thing being
+      # verified, and a repo read from a mutable variable cannot verify itself —
+      # anyone who can set a variable could redirect the mirror push. It agrees
+      # with package.json's `repository` field by hand; both name the canonical
+      # public home.
+      EXPECTED_REPO="dependably/spec-driven-development"
+      # The token travels as an HTTP Authorization header, not embedded in the
+      # remote URL. A URL credential lands in process listings and in git's own
+      # remote-tracking ref storage; the previous `https://x-access-token:$TOKEN@`
+      # form claimed argv-only exposure, but argv IS the process listing. Same
+      # shape as release-to-github.sh, which documents the identical reasoning.
+      git remote remove github 2>/dev/null || true
+      git remote add github "https://github.com/${EXPECTED_REPO}.git"
+      AUTH_HEADER="AUTHORIZATION: basic $(printf 'oauth2:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+      # Verify the remote resolves to the repo we intended before authenticating
+      # against it, so a typo pushes nowhere rather than somewhere.
+      ACTUAL_URL=$(git remote get-url github)
+      case "$ACTUAL_URL" in
+        *"${EXPECTED_REPO}.git") ;;
+        *) echo "ERROR: github remote does not point at ${EXPECTED_REPO}" >&2; exit 1 ;;
+      esac
+      git -c http.extraHeader="$AUTH_HEADER" push github "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
+      git -c http.extraHeader="$AUTH_HEADER" push github "refs/tags/${CI_COMMIT_TAG}"
+      echo "Mirrored ${CI_COMMIT_TAG} to ${EXPECTED_REPO}; its pipeline publishes to npm."
