@@ -61,6 +61,15 @@ stages:
   - publish
   - mirror
 
+# OCI pull-through mirror for CI container images, same as dependably-community.
+# The runner resolves this on its own docker daemon before any script runs, and
+# the mirror fetches from upstream server-side — so a job never depends on the
+# runner reaching Docker Hub's CDN. Requires the instance's Oci:Upstreams to
+# route docker.io, and a DOCKER_AUTH_CONFIG CI/CD variable for the pull.
+# Override per-fork, or set to empty to pull from the public registry directly.
+variables:
+  DEP_IMAGE_REGISTRY: "dependably.northwardlabs.ca"
+
 # Restore through the private feed, never a public registry.
 #
 # REGISTRY_KEY is READ-only and unprotected on purpose, so an MR pipeline — which
@@ -539,7 +548,27 @@ publish-dev:
 # version we dogfood. That ordering is deliberate; do not move this stage earlier.
 publish-github:
   stage: mirror
-  image: alpine/git:latest
+  # Through the pull-through mirror and pinned by digest, like every other image
+  # in the suite. Two separate bugs, both of which this job hit or would have hit:
+  #
+  #   1. `alpine/git:latest` forced the runner's effective pull policy to `always`,
+  #      making this the only job that had to reach Docker Hub on every run. Jobs
+  #      105831 and 105862 both died in prepare_executor on `lookup
+  #      production.cloudfront.docker.com: no such host` — 16 minutes apart, so
+  #      not a blip — while the other eight jobs ran from cache. Routing through
+  #      the mirror means the fetch happens server-side and the runner never needs
+  #      Docker Hub at all; the digest keeps the image holding GITHUB_MIRROR_TOKEN
+  #      in its argv from changing under us between releases.
+  #   2. alpine/git's ENTRYPOINT is `git`, so the runner's shell wrapper would run
+  #      as `git sh ...` and fail. `entrypoint: [""]` clears it. This job has never
+  #      completed a pull, so that had not surfaced yet — dependably-community hit
+  #      it and documents it at the same image.
+  #
+  # Digest matches the one community already pulls through this mirror, rather
+  # than a newer alpine/git, so this is a warm path rather than a first fetch.
+  image:
+    name: ${DEP_IMAGE_REGISTRY}/alpine/git@sha256:d453f54c83320412aa89c391b076930bd8569bc1012285e8c68ce2d4435826a3
+    entrypoint: [""]
   interruptible: false
   resource_group: publish-github
   rules:
