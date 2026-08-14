@@ -22,7 +22,7 @@ ticket did, and the standing spec is amended so it stays true.
    stop and tell the user to run `sdd init` — do not guess endpoints. The
    project half is committed; the endpoint, MCP server and token are per
    developer and are not in the repo.
-2. Read `scm.type` from the config and confirm that forge's MCP is available —
+2. Read `scm.type` from the config and confirm that SCM's MCP is available —
    GitLab's for `gitlab`, GitHub's for `github`. Fall back to the matching CLI
    (`glab` / `gh`); if neither works, stop and say so. Terminology follows the
    same field: MR and `iid` on GitLab, PR and number on GitHub. **GitLab is the

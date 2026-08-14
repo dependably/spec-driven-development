@@ -6,7 +6,7 @@
  * never a reset: an existing `.sddconfig` is kept unless `--force`, because
  * the file is committed and hand-edits to it are legitimate.
  *
- * What it will not do is guess. An endpoint, a forge project or a spec-repo URL
+ * What it will not do is guess. An endpoint, a SCM project or a spec-repo URL
  * that was invented rather than detected produces a repo that looks configured
  * and retrieves nothing — the exact failure the whole methodology is built to
  * make impossible.
@@ -155,7 +155,7 @@ async function resolveConfig(
   const scmType =
     opts.scmType ??
     (interactive
-      ? await ask('Forge (gitlab|github)', detectedType ?? CONFIG_DEFAULTS.scmType)
+      ? await ask('SCM (gitlab|github)', detectedType ?? CONFIG_DEFAULTS.scmType)
       : (detectedType ?? CONFIG_DEFAULTS.scmType));
   if (scmType !== 'gitlab' && scmType !== 'github') {
     console.log(
@@ -165,10 +165,10 @@ async function resolveConfig(
   }
 
   let scmProject = opts.scmProject ?? known?.scm.project ?? remote?.project;
-  if (!scmProject && interactive) scmProject = await ask('This repo\'s path on the forge');
+  if (!scmProject && interactive) scmProject = await ask('This repo\'s path on the SCM');
   if (!scmProject) {
     throw new InitError(
-      'cannot detect this repo\'s forge path (no git `origin` remote) — pass --scm-project'
+      'cannot detect this repo\'s SCM path (no git `origin` remote) — pass --scm-project'
     );
   }
 

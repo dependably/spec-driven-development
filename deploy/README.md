@@ -63,7 +63,7 @@ index is already at that revision. Only a moved revision costs a re-embed.
 | `INGEST_RUN_ON_START` | `false` | poll once at container start instead of waiting |
 | `SDD_BIN` | `sdd` | how to invoke the spec-format CLI (see below) |
 
-The jitter exists so that several personal mirrors pointed at the same forge
+The jitter exists so that several personal mirrors pointed at the same SCM
 don't all fetch on the minute.
 
 Every run is a full re-ingest of both stores — the corpus is small and low-churn

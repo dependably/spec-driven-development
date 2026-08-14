@@ -11,7 +11,7 @@
  *
  * So the split is by *ownership*, not by sensitivity:
  *
- *   .sddconfig            what is true of the project — forge, spec repo, the
+ *   .sddconfig            what is true of the project — SCM, spec repo, the
  *                         pinned CLI version. Same for everyone, belongs in the
  *                         diff, safe to mirror.
  *   ~/.config/sdd/config  what is true of this developer — which index they
@@ -179,7 +179,7 @@ function scalar(value: string): string {
 export function renderUserConfig(config: UserConfig): string {
   const head = `# sdd — developer configuration. NOT committed, NOT shared.
 #
-# The project half lives in each repo's \`.sddconfig\`: the forge, the spec repo,
+# The project half lives in each repo's \`.sddconfig\`: the SCM, the spec repo,
 # the pinned CLI version — facts about the project, identical for everyone, safe
 # to review in a diff and to mirror publicly. This file is the other half: what
 # is true of *this machine*. Which index you query, the MCP registration that

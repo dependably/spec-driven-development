@@ -115,7 +115,7 @@ export function renderBlock(config: SddConfig): string {
       `repo: ${config.spec_repo.url}`,
       '',
       '`.sddconfig` at the repo root carries the project half of the setup — the',
-      'forge and the spec repo. The half that differs per developer — which RAG',
+      'SCM and the spec repo. The half that differs per developer — which RAG',
       'endpoint you query, the MCP server registered against it, and your token —',
       'is in `~/.config/sdd/config` and is never committed. Run `sdd doctor` if',
       'retrieval looks wrong before assuming the specs are.',

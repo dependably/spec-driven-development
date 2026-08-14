@@ -1,8 +1,8 @@
 /**
  * The two things every command needs to know about the source repo it is
- * pointed at: what forge it came from, and whether `.sdd/` is ignored.
+ * pointed at: what SCM it came from, and whether `.sdd/` is ignored.
  *
- * Detection is only ever used to *offer* a value. Nothing here invents a forge
+ * Detection is only ever used to *offer* a value. Nothing here invents a SCM
  * project or a spec-repo URL and writes it unasked — a config full of plausible
  * guesses is worse than one that stopped and asked, because the guesses do not
  * announce themselves.
@@ -15,9 +15,9 @@ import { join } from 'node:path';
 export const SDD_IGNORE_ENTRY = '.sdd/';
 
 export interface RemoteInfo {
-  /** The forge host, e.g. `gitlab.com`. */
+  /** The SCM host, e.g. `gitlab.com`. */
   host: string;
-  /** The repo's path on the forge, e.g. `group/project`. */
+  /** The repo's path on the SCM, e.g. `group/project`. */
   project: string;
   /** The remote URL with its `.git` suffix stripped — a base for siblings. */
   stem: string;
@@ -54,7 +54,7 @@ export function parseRemote(url: string | null): RemoteInfo | null {
   }
 }
 
-/** gitlab | github, or undefined when the host says nothing — self-hosted forges
+/** gitlab | github, or undefined when the host says nothing — self-hosted instances
  *  are common and guessing one silently picks the wrong terminology and MCP. */
 export function detectScmType(host: string): string | undefined {
   const h = host.toLowerCase();

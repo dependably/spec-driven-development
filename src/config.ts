@@ -1,7 +1,7 @@
 /**
  * `.sddconfig` — the project half of the configuration.
  *
- * What is true of the *project*, and only that: which forge it lives on, which
+ * What is true of the *project*, and only that: which SCM it lives on, which
  * spec repo documents it, and which CLI version it is pinned to. Identical for
  * every developer, so it belongs in the diff, in review, and in a public
  * mirror.
@@ -29,7 +29,7 @@ export interface SddConfig {
     /** gitlab | github — anything else is reported as untested, never assumed. */
     type: string;
     /**
-     * This repo's path on the forge. Doubles as the key its developer settings
+     * This repo's path on the SCM. Doubles as the key its developer settings
      * are stored under in `~/.config/sdd/config`, which is why it has to be the
      * stable SCM identity and not anything derived from the local path.
      */
@@ -78,14 +78,14 @@ export function renderConfig(config: SddConfig): string {
 
 scm:
   # gitlab | github. GitLab is the tested path: skills use this to pick
-  # terminology (MR vs PR, iid vs number) and which forge MCP to look for.
+  # terminology (MR vs PR, iid vs number) and which SCM MCP to look for.
   # Any other value and a skill will say the path is untested rather than
   # quietly behave as if it were GitLab.
   type: ${scalar(config.scm.type)}
 
-  # Path of THIS source repo on the forge. Also the key your developer settings
+  # Path of THIS source repo on the SCM. Also the key your developer settings
   # are filed under in ~/.config/sdd/config, so it must stay the stable SCM
-  # identity — renaming the project on the forge means re-running \`sdd init\`.
+  # identity — renaming the project on the SCM means re-running \`sdd init\`.
   project: ${scalar(config.scm.project)}
 
 spec_repo:

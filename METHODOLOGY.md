@@ -164,8 +164,8 @@ unreachable vs. 401, an endpoint that answers but holds no index, an MCP whose
 URL disagrees with your endpoint, and an MCP whose *token* disagrees with the
 stored one.
 
-Neither collects, stores, or repairs **forge** credentials. They report absence
-and point at `claude mcp`; the forge is the user's relationship, not this
+Neither collects, stores, or repairs **SCM** credentials. They report absence
+and point at `claude mcp`; the SCM is the user's relationship, not this
 methodology's. The RAG token *is* stored, but only in the developer config at
 mode 0600 — never in `.sddconfig`, which is committed and mirrored.
 Neither stands up the RAG stack — that is `sdd-rag-init` (§4.4), which verifies
@@ -262,7 +262,7 @@ specs from the record of what was actually done: commits, MR descriptions,
 review discussions, and closed issues.
 
 **Does**
-- Surveys forge history and clusters it into *decision*-shaped candidates,
+- Surveys SCM history and clusters it into *decision*-shaped candidates,
   scoring each on evidence density — a review thread where an approach was
   argued is worth more than a hundred one-line commit subjects.
 - Reports which candidates cannot support an honest spec. That list is a
@@ -309,7 +309,7 @@ and reports where the two disagree.
 - Does not invent an invariant. Behaviour no spec covers is *uncovered*, never
   *violated* — fabricating a rule and reporting its breach trains reviewers to
   ignore the tool, and the one real finding dies with the noise.
-- Does not write to the forge or edit specs. A spec needing amendment is a
+- Does not write to the SCM or edit specs. A spec needing amendment is a
   finding and a handoff to `sdd-spec-advisor`.
 - Does not review code quality — correctness, security, and performance have
   their own reviewers. This one adjudicates design intent, which is the only
@@ -552,7 +552,7 @@ install (reference implementation: `deploy/` in this repo). One
   — a second parser could warn an author about one boundary while the index used
   another
 - **ingest-scheduler** — the same image on a loop, polling spec-repo hourly (at
-  a random minute inside the hour, so several instances don't hit the forge
+  a random minute inside the hour, so several instances don't hit the SCM
   together) and re-indexing only when the revision has actually moved. A poll
   costs one `git ls-remote` when nothing changed, which is the common case for
   a low-churn corpus. Interval, jitter, and whether it runs at all are
@@ -614,7 +614,7 @@ scm:
   type: gitlab                  # gitlab | github — gitlab is the tested path
   project: group/project
 spec_repo:
-  url: https://forge.example.com/group/spec-repo.git
+  url: https://scm.example.com/group/spec-repo.git
 ```
 
 **Developer half — `~/.config/sdd/config` (or `$XDG_CONFIG_HOME/sdd/config`),
@@ -643,7 +643,7 @@ Four properties are load-bearing:
   Each source repo is its own environment: its own endpoint, registration and
   credential, so a developer working across two indexes is a supported case
   rather than a redesign.
-- **The forge is declared, not abstracted.** `scm.type` tells skills which MCP
+- **The SCM is declared, not abstracted.** `scm.type` tells skills which MCP
   to look for and which words to use (MR/`iid` vs. PR/number). GitLab is the
   tested path; on any other value a skill says so rather than quietly assuming
   the semantics match.

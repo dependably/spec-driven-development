@@ -35,7 +35,7 @@ export const STATUSES = new Set(['draft', 'in-review', 'active', 'superseded', '
 export const WORK_ITEM_TYPES = new Set(['bug', 'task', 'feature']);
 /**
  * How the spec came to exist. "reconstructed" means sdd-backfill built it from
- * forge history rather than someone writing it at decision time — it must stay
+ * SCM history rather than someone writing it at decision time — it must stay
  * visibly distinguishable all the way through to retrieval.
  */
 export const PROVENANCES = new Set(['authored', 'reconstructed']);
