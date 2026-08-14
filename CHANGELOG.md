@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The GitHub mirror job pulled `alpine/git:latest` straight from Docker Hub, and the runner cannot reach Docker Hub's CDN.** A floating tag forces the runner's effective pull policy to `always`, making this the only job in the pipeline that had to fetch on every run; every other image is digest-pinned (trufflehog, sonar) or a stable tag served from cache. The v0.6.2 release found it — jobs 105831 and 105862 both died in `prepare_executor` on `lookup production.cloudfront.docker.com: no such host`, 16 minutes apart, so not a transient blip, while the other eight jobs passed. The image now resolves through the same OCI pull-through mirror dependably-community uses (`DEP_IMAGE_REGISTRY`, added here for the first time): the fetch happens server-side, so the runner never needs Docker Hub at all. Pinned to the digest community already pulls through that mirror rather than a newer alpine/git, so this is a warm path rather than a first fetch. A second, latent bug is fixed with it: alpine/git's `ENTRYPOINT` is `git`, so the runner's shell wrapper would have run as `git sh …` — this job had never completed a pull, so it had not surfaced yet. Pinning also closes a supply-chain gap that outranks the outage, since this job puts `GITHUB_MIRROR_TOKEN` in the argv of whatever `:latest` resolved to. `node:22` and `alpine:3` are still pulled direct from Docker Hub and unpinned elsewhere in the file — stable tags rather than `:latest`, so they neither force an `always` pull nor move often, but they are the same class of exposure.
+
 ## [0.6.2] - 2026-08-13
 
 ### Fixed
