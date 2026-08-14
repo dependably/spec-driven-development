@@ -26,10 +26,10 @@ draft for a human to accept.**
 1. Read `.sddconfig` at the repo root (project facts) and your own settings in
    `~/.config/sdd/config` under `repos.<scm.project>`. Stop with a clear
    message if either is missing — run `sdd init`.
-2. Confirm forge access for the `scm.type` in the config (its MCP, else `glab` /
+2. Confirm SCM access for the `scm.type` in the config (its MCP, else `glab` /
    `gh`). Local `git log` is cheaper for
    commits and works offline — use it for commit data and reserve the API for
-   MR descriptions, review discussions, and issues, which only the forge has.
+   MR descriptions, review discussions, and issues, which only the SCM has.
 3. Read the spec repo's `taxonomy.yml` and `CONVENTIONS.md`. Backfilled specs
    conform to the same format as authored ones; there is no second schema.
 4. Query the RAG endpoint before writing anything (mode 2). Backfilling a
@@ -174,7 +174,7 @@ For each chosen candidate:
    written as fact. One hole recurs across projects and deserves naming
    whenever you hit it: decision registers from working sessions ("the 7
    resolved design decisions", "D278-1", "R5") that MRs cite but that were
-   never attached to the forge — the outcomes are visible, the deliberation is
+   never attached to the SCM — the outcomes are visible, the deliberation is
    lost, and the issue's notes being all system-generated is how you confirm
    it.
 
@@ -227,7 +227,7 @@ from "what happened in history".
   recoverable rationale is a finding to report, not a gap to fill with prose.
 - **Don't narrate process in spec bodies.** No "added by the backfill pass",
   no wave numbers, no "review before treating as binding" preambles, no
-  process-named headings ("Forge record"). Provenance lives in frontmatter and
+  process-named headings ("SCM record"). Provenance lives in frontmatter and
   the MR description; the body carries content under content-bearing headings.
   The same rule many source repos apply to code comments applies here: the
   spec describes the architecture, not the session that wrote it down.

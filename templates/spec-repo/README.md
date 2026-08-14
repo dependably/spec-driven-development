@@ -82,7 +82,7 @@ The index is derived state — git is the replication mechanism. Pushing to `mai
 is the write; ingest picks it up.
 
 The stack polls this repo on an interval (at a random minute, so mirrors don't
-stampede the forge) and re-indexes only when the revision has actually moved.
+stampede the SCM) and re-indexes only when the revision has actually moved.
 To index a push immediately instead of waiting:
 
 ```bash

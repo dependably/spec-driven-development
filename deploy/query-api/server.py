@@ -88,7 +88,7 @@ def search_specs(
     (a taxonomy.yml term), provenance (authored|reconstructed).
 
     Every result carries `provenance`. "reconstructed" means the spec was built
-    retroactively from forge history and has not been human-confirmed — treat it
+    retroactively from SCM history and has not been human-confirmed — treat it
     as evidence about the past, not as a settled decision.
 
     Superseded and withdrawn specs are excluded by default. Similarity search
@@ -151,7 +151,7 @@ def search_specs(
                 "kind": p.payload["kind"],
                 "status": p.payload["status"],
                 "decided": p.payload.get("decided", ""),
-                # "reconstructed" = built retroactively from forge history by
+                # "reconstructed" = built retroactively from SCM history by
                 # sdd-backfill and not yet human-confirmed. Callers must weigh it
                 # accordingly rather than treating it as a settled decision.
                 "provenance": p.payload.get("provenance", "authored"),

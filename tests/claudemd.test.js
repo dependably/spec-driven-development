@@ -20,7 +20,7 @@ import {
 const CONFIG = {
   rag: { endpoint: 'http://localhost:8080/mcp', mcp_server: 'spec-rag', poll_interval_seconds: 3600 },
   scm: { type: 'gitlab', project: 'group/project' },
-  spec_repo: { url: 'https://forge.example.com/group/project.spec.git' }
+  spec_repo: { url: 'https://scm.example.com/group/project.spec.git' }
 };
 const BLOCK = renderBlock(CONFIG);
 

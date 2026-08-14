@@ -1,7 +1,7 @@
 """Scheduled re-ingest loop.
 
 Runs ingest on a fixed interval with jitter inside each window, so many
-instances polling the same forge don't all hit it on the minute. The run itself
+instances polling the same SCM don't all hit it on the minute. The run itself
 is cheap when nothing changed: ingest checks the remote HEAD with one
 `git ls-remote` and exits without embedding anything if the index is already at
 that revision.
@@ -13,7 +13,7 @@ Config (all optional, sensible defaults):
   INGEST_RUN_ON_START       false     poll immediately instead of waiting
 
 Exit codes from a single run are logged, never propagated: a transient failure
-(forge unreachable, a malformed spec someone just pushed) must not kill the
+(SCM unreachable, a malformed spec someone just pushed) must not kill the
 scheduler, or one bad push stops all future indexing.
 """
 

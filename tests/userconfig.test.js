@@ -43,7 +43,7 @@ const ARGS = [
   '--scm-project',
   'group/project',
   '--spec-repo',
-  'https://forge.example.com/group/project.spec.git'
+  'https://scm.example.com/group/project.spec.git'
 ];
 
 test('rendered user config round-trips, and sorts repos so diffs stay small', () => {
@@ -55,7 +55,7 @@ test('rendered user config round-trips, and sorts repos so diffs stay small', ()
         mcp_server: 'other-rag',
         token: 'tok',
         poll_interval_seconds: 60,
-        spec_repo_url: 'git@forge.example.com:a/first.spec.git'
+        spec_repo_url: 'git@scm.example.com:a/first.spec.git'
       }
     }
   };
@@ -132,7 +132,7 @@ test('a second repo is added without disturbing the first', () => {
   const run = (cwd, project, token) =>
     execFileSync(
       process.execPath,
-      [CLI, 'init', cwd, '--scm-project', project, '--spec-repo', `https://forge.example.com/${project}.spec.git`,
+      [CLI, 'init', cwd, '--scm-project', project, '--spec-repo', `https://scm.example.com/${project}.spec.git`,
        '--rag-token', token, '--rag-endpoint', `http://${token}.example/mcp`],
       { stdio: 'ignore', env: { ...process.env, XDG_CONFIG_HOME: join(dir, 'xdg') } }
     );
@@ -208,7 +208,7 @@ test('migration re-asks for nothing the file already states', () => {
   writeFileSync(
     join(dir, '.sddconfig'),
     'scm:\n  type: gitlab\n  project: deep/nested/group\n' +
-      'spec_repo:\n  url: https://forge.example.com/somewhere/else.git\n' +
+      'spec_repo:\n  url: https://scm.example.com/somewhere/else.git\n' +
       'rag:\n  endpoint: http://localhost:8180/mcp\n  mcp_server: spec-rag\n'
   );
   execFileSync('rm', ['-rf', join(dir, 'xdg')]);
@@ -220,7 +220,7 @@ test('migration re-asks for nothing the file already states', () => {
 
   const after = readFileSync(join(dir, '.sddconfig'), 'utf8');
   assert.match(after, /project: deep\/nested\/group/);
-  assert.match(after, /url: https:\/\/forge\.example\.com\/somewhere\/else\.git/);
+  assert.match(after, /url: https:\/\/scm\.example\.com\/somewhere\/else\.git/);
   assert.doesNotMatch(after, /^rag:/m);
 
   const moved = parseUserConfig(readFileSync(userConfig(dir), 'utf8')).repos['deep/nested/group'];

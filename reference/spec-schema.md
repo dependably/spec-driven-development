@@ -129,7 +129,7 @@ Changing a decision is therefore two edits: the new spec claims
 ## Provenance
 
 `authored` (default) means someone wrote the spec while the decision was being
-made. `reconstructed` means `sdd-backfill` built it retroactively from forge
+made. `reconstructed` means `sdd-backfill` built it retroactively from SCM
 history. The format keeps them distinguishable:
 
 - `reconstructed` **requires a non-empty `evidence`** list (`commit:<sha>`,

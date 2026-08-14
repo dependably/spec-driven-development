@@ -11,7 +11,7 @@ worse than one left visible.
 
 ## Setup
 
-1. Read `.sddconfig` (project: forge, spec repo) and the developer half in
+1. Read `.sddconfig` (project: SCM, spec repo) and the developer half in
    `~/.config/sdd/config` under `repos.<scm.project>` (your endpoint, MCP
    server, token). Stop with a clear message if either is missing — run
    `sdd init`, and `sdd doctor` to prove the pair agree.

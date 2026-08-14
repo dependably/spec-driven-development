@@ -55,10 +55,10 @@ edges:
 | `reviewed_at` | active standing specs | `YYYY-MM-DD` — when someone last confirmed this spec against the code. See §1.4. |
 | `corrections` | no | Log of ticketless fixes: `- {date: YYYY-MM-DD, what: ..., why: ...}`. See §1.5. |
 | `provenance` | no (defaults `authored`) | `authored` \| `reconstructed`. See §1.3. |
-| `evidence` | `reconstructed` only | Forge citations the reconstruction rests on: `commit:<sha>`, `mr:!<iid>`, `issue:#<iid>`. |
+| `evidence` | `reconstructed` only | SCM citations the reconstruction rests on: `commit:<sha>`, `mr:!<iid>`, `issue:#<iid>`. |
 | `components` | yes | One or more terms from `taxonomy.yml`. Ingest rejects unknown terms. |
 | `work_item_type` | `kind: work-item` only | `bug` \| `task` \| `feature`. Must be absent on other kinds. |
-| `issue` | `kind: work-item` only | Full issue URL on the forge. Optional on standing specs — use it when one issue drove the work. |
+| `issue` | `kind: work-item` only | Full issue URL on the SCM. Optional on standing specs — use it when one issue drove the work. |
 | `mr` | no | Set once an MR exists. |
 | `source_refs` | no, but expected | See §1.2. |
 | `enforced_by` | standing specs stating `## Invariants` | Names of the tests / gates that enforce them. See §1.6. |
@@ -243,7 +243,7 @@ specs/work-items/    SPEC-88-mfa-recovery-codes.md
   - `ADR-<slug>` — a decision.
   - `ARCH-<slug>` — standing architecture. One per subsystem or axis.
   - `DESIGN-<slug>` — a feature or component design.
-  - `SPEC-<iid>` — one per work item, `<iid>` being the forge's issue number.
+  - `SPEC-<iid>` — one per work item, `<iid>` being the SCM's issue number.
 
 **Standing specs are not numbered, deliberately.** A monotonic `ADR-NNNN`
 sequence has to be allocated, and nothing allocates it: two authors branching in
@@ -255,7 +255,7 @@ the same thing, which is a conflict worth having.
 
 Chronology lives in `decided:` and in git history, where it is queryable and
 cannot be gamed by renaming a file. `SPEC-<iid>` keeps its number because the
-forge allocates it — a central allocator is exactly what makes numbering safe.
+SCM allocates it — a central allocator is exactly what makes numbering safe.
 
 Standing specs (`ADR`/`ARCH`/`DESIGN`) are edited in place forever. Work-item
 specs are written once per ticket and then stop changing — they are the record

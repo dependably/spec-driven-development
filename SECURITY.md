@@ -47,8 +47,8 @@ point it at. Relevant hardening, and the kind of report we care about:
   is a high-priority report.
 - **It holds no credentials.** There is no token in `sdd.config.yml` and none on
   disk that `sdd` manages. The RAG service's bearer token lives in the **MCP
-  server registration** (your MCP client's config), and forge credentials belong
-  to the **forge MCP server** — `sdd` never reads, stores, or forwards either. A
+  server registration** (your MCP client's config), and SCM credentials belong
+  to the **SCM MCP server** — `sdd` never reads, stores, or forwards either. A
   path where `sdd` logs, embeds in a generated file, or otherwise exfiltrates a
   secret from its environment is in scope.
 - **Generated agent instructions are content, not authority.** `sdd` writes
