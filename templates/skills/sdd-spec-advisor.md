@@ -56,7 +56,7 @@ ticket did, and the standing spec is amended so it stays true.
    spec.
 4. If valid: query the RAG endpoint with the issue's objective and key
    nouns (vector search), then walk GraphRAG edges of the top hits
-   (`supersedes`, `depends-on`, `references`, `conflicts-with`) one hop
+   (`supersedes`, `depends_on`, `references`, `conflicts_with`) one hop
    out. Surface conflicts explicitly — a new spec that contradicts an
    existing `active` spec needs the author's eyes, not silent averaging.
 5. Draft the spec to `.sdd/spec.md` using the schema in
@@ -64,7 +64,10 @@ ticket did, and the standing spec is amended so it stays true.
    `SPEC-<issue-iid>`, `work_item_type` from the issue, `status: draft`,
    `components` from the spec repo's `taxonomy.yml`, the required work-item H2s,
    and edges you can justify from retrieval. Ensure `.sdd/` is in the source
-   repo's `.gitignore`; add it if absent.
+   repo's `.gitignore`; add it if absent. Never hand-write a `## Relationships`
+   section — it is generated from `edges:` by `sdd format`, and anything typed
+   between its markers is overwritten. Name a spec in prose only when it exists;
+   backtick the id (`` `SPEC-88` ``) to name one that does not.
 6. Assert `implements` edges to the standing specs the work realises. If the
    work will *change* a standing spec, say so in the draft now — the amendment
    is part of the work, not an afterthought at close time (mode 3).

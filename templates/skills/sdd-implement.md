@@ -31,7 +31,7 @@ already exists. The spec is your contract; the code is your only output.
    from the steps-to-reproduce comes before the fix.
 3. Use the RAG endpoint (read-only) when the spec's `edges` reference
    other specs and you need their context — query by spec id, follow
-   `depends-on` and `references`. If the endpoint is down, read the specs
+   `depends_on` and `references`. If the endpoint is down, read the specs
    directly from spec-repo instead; don't skip the context.
 4. Read source with normal tools (grep, read). Source is not in the RAG
    index by design — don't try to query it there.

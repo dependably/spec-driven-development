@@ -20,6 +20,7 @@
  */
 
 import { SddConfig } from './config.js';
+import { BlockSpan, MarkerError, findMarkedBlock } from './markers.js';
 
 export const BEGIN_MARKER = '<!-- sdd:begin -->';
 export const END_MARKER = '<!-- sdd:end -->';
@@ -27,66 +28,22 @@ export const END_MARKER = '<!-- sdd:end -->';
 /** Markers that cannot be interpreted — reported, never repaired. */
 export class ClaudeMdError extends Error {}
 
-interface BlockSpan {
-  /** Index of the first character of the begin marker. */
-  start: number;
-  /** Index just past the end marker's line (including its newline, if any). */
-  end: number;
-}
-
-function indexesOf(text: string, needle: string): number[] {
-  const out: number[] = [];
-  for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + needle.length)) {
-    out.push(i);
-  }
-  return out;
-}
-
-/** True when nothing but whitespace shares the marker's line. A marker quoted
- *  inside a sentence or a code fence is not a delimiter and must not be treated
- *  as one. */
-function aloneOnItsLine(text: string, at: number, marker: string): boolean {
-  const lineStart = text.lastIndexOf('\n', at - 1) + 1;
-  const nl = text.indexOf('\n', at);
-  const lineEnd = nl === -1 ? text.length : nl;
-  return text.slice(lineStart, lineEnd).trim() === marker;
-}
-
 /**
  * Locate the block, or throw if the markers are malformed. Returns null when
  * the file simply has no block yet.
+ *
+ * The mechanics live in `markers.ts`, shared with the `## Relationships` block
+ * in spec files. Only the error *type* is local: callers here catch
+ * `ClaudeMdError`, and the message text is unchanged so the existing
+ * assertions in `tests/claudemd.test.js` still describe what users see.
  */
 export function findBlock(text: string): BlockSpan | null {
-  const begins = indexesOf(text, BEGIN_MARKER);
-  const ends = indexesOf(text, END_MARKER);
-
-  if (begins.length === 0 && ends.length === 0) return null;
-  if (begins.length === 0) {
-    throw new ClaudeMdError(`found \`${END_MARKER}\` with no \`${BEGIN_MARKER}\` before it`);
+  try {
+    return findMarkedBlock(text, BEGIN_MARKER, END_MARKER);
+  } catch (e) {
+    if (e instanceof MarkerError) throw new ClaudeMdError(e.message);
+    throw e;
   }
-  if (ends.length === 0) {
-    throw new ClaudeMdError(`\`${BEGIN_MARKER}\` is never closed by \`${END_MARKER}\``);
-  }
-  if (begins.length > 1 || ends.length > 1) {
-    throw new ClaudeMdError(
-      `expected one sdd block, found ${begins.length} \`${BEGIN_MARKER}\` and ` +
-        `${ends.length} \`${END_MARKER}\` markers (nested or duplicated)`
-    );
-  }
-  const start = begins[0];
-  const endMarker = ends[0];
-  if (endMarker < start) {
-    throw new ClaudeMdError(`\`${END_MARKER}\` appears before \`${BEGIN_MARKER}\``);
-  }
-  if (!aloneOnItsLine(text, start, BEGIN_MARKER) || !aloneOnItsLine(text, endMarker, END_MARKER)) {
-    throw new ClaudeMdError(
-      'an sdd marker shares its line with other text — a marker must be alone on its line'
-    );
-  }
-
-  const afterMarker = endMarker + END_MARKER.length;
-  const nl = text.indexOf('\n', afterMarker);
-  return { start, end: nl === -1 ? text.length : nl + 1 };
 }
 
 /**

@@ -9,7 +9,7 @@ FROM node:22-bookworm-slim AS sdd
 # Pinned deliberately. A floating version would let the format rules — and with
 # them the chunk boundaries the live index was built on — change under a running
 # index, with nothing in this repo recording that it happened.
-ARG SDD_VERSION=0.6.0
+ARG SDD_VERSION=0.7.0
 
 # INTERIM — the CLI comes from this repo's own build output, handed in as the
 # `sdd-dist` build context (see `additional_contexts` in docker-compose.yml),
@@ -34,6 +34,15 @@ RUN printf '{"name":"sdd-interim","version":"%s","private":true,"type":"module",
  && printf '"dependencies":{"yaml":"2.9.0"}}' >> /opt/sdd/package.json \
  && npm --prefix /opt/sdd install --omit=dev --no-audit --no-fund \
  && chmod +x /opt/sdd/dist/cli.js
+
+# No build-time assertion that `dist/` matches ARG SDD_VERSION is possible while
+# this stage fabricates the package.json `sdd -V` reads from that same ARG: the
+# check would compare the value to itself and pass for any dist at all. Tried,
+# and it passed a deliberately mismatched build. The pin becomes enforceable
+# when the INTERIM note above is resolved and the CLI is installed from the
+# registry. Until then the guard that actually holds is at runtime —
+# ingest.py refuses an edge vocabulary it does not recognise, which is the
+# failure a stale dist would otherwise cause.
 
 # --- stage 2: the job --------------------------------------------------------
 FROM python:3.12-slim

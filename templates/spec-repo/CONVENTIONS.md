@@ -37,9 +37,9 @@ enforced_by:
   - SecretsAtRestComplianceTests
 edges:
   supersedes: []
-  depends-on: [ADR-auth-identity-hybrid]
+  depends_on: [ADR-auth-identity-hybrid]
   references: []
-  conflicts-with: []
+  conflicts_with: []
   implements: []
   amends: []
 ---
@@ -271,9 +271,9 @@ Edges are the GraphRAG layer: they answer what vector similarity cannot —
 | edge | direction | use |
 |---|---|---|
 | `supersedes` | new → old | The old spec's `status` must become `superseded` — ingest enforces both halves (§1.1). |
-| `depends-on` | dependent → prerequisite | This spec's decision only holds if that one does. |
+| `depends_on` | dependent → prerequisite | This spec's decision only holds if that one does. |
 | `references` | either | Related reading. The weakest edge — don't inflate it. |
-| `conflicts-with` | either | Two specs disagree and it is not yet resolved. A conflict left standing is a finding, not a filing. |
+| `conflicts_with` | either | Two specs disagree and it is not yet resolved. A conflict left standing is a finding, not a filing. |
 | `implements` | work-item → standing | This ticket realises part of that standing spec. |
 | `amends` | work-item → standing | This ticket **changed** that standing spec. |
 
@@ -285,6 +285,58 @@ daily audit looks for.
 
 Every edge target must resolve to a spec in this repo. Ingest reports dangling
 edges and refuses to declare the index healthy.
+
+Targets are **ids, never links and never paths**. The id is the identity; where
+the file currently lives is an implementation detail, and writing a path or an
+Obsidian wikilink here would couple the relationship to one renderer or one
+directory layout.
+
+### The generated `## Relationships` section
+
+`sdd format` renders `edges:` into a wikilink block at the end of each spec:
+
+```markdown
+<!-- sdd:related:begin -->
+## Relationships
+
+*Generated from `edges:` — run `sdd format` after changing them. Excluded from retrieval.*
+
+- **references** — [[ADR-block-gate]]
+- **amends** — [[ADR-proxy-artifacts-global-plane]]
+<!-- sdd:related:end -->
+```
+
+It exists because Obsidian and similar tools build a graph only from
+`[[wikilinks]]`, and do not linkify anything inside YAML frontmatter — so
+without it the relationships this repo records are invisible to everything but
+the CLI and the index.
+
+It is a **projection, not a second source of truth**. Do not edit inside the
+markers: `sdd validate` reports the block as out of date and `sdd format`
+overwrites it from `edges:`. To change a relationship, change `edges:`. The
+block is excluded from chunking, so none of these links are ever embedded.
+
+Where a spec has no edges, no block is written — an empty one would read as a
+section somebody forgot to fill in.
+
+### Naming a spec in prose
+
+Prose that names a spec is checked, and the distinction is deliberate:
+
+> **`ADR-foo`** — a reference to that spec. The spec must exist (an id that
+> resolves to nothing is an **error**), and a relationship to it should be
+> declared in `edges:` (a mention with no edge is a **warning**).
+>
+> **`` `ADR-foo` ``** — in backticks, you are naming the identifier. It asserts
+> nothing and is never checked.
+
+Use the backticks when you mean the name rather than the thing: a reconstructed
+spec's `## Unrecorded` section citing a ticket that was never specced writes
+`` `SPEC-88` ``.
+
+The warning is a prompt to decide, not an instruction to add an edge. "See
+ADR-x" usually is a relationship; "unlike ADR-x" usually is not, and
+`references` is the weakest edge — do not inflate it to silence a warning.
 
 ---
 

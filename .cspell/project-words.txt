@@ -87,6 +87,14 @@ claudemd
 ticketless
 reconstructability
 
+# the Obsidian-facing projection of the spec graph
+codemod
+wikilink
+wikilinks
+autolinks
+backticked
+unparseable
+
 # proper nouns and package identifiers
 Hiland
 nomic

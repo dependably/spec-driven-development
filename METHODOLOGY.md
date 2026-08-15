@@ -201,8 +201,8 @@ mirror — and nothing else in the system would notice.
 **Does**
 - Validates work-item shape (§2).
 - Drafts the spec, using vector RAG for semantically similar prior specs and
-  GraphRAG for explicit relationships (`supersedes`, `depends-on`,
-  `references`, `conflicts-with`) between specs.
+  GraphRAG for explicit relationships (`supersedes`, `depends_on`,
+  `references`, `conflicts_with`) between specs.
 - Writes/updates the gitignored local spec file.
 - Renders the spec into the GitLab MR description (GitLab MCP) and
   regenerates it as review comments land, preserving a changelog of what
@@ -327,11 +327,19 @@ Vector similarity alone can't answer "what does this spec depend on" or
 "what superseded this." GraphRAG carries explicit edges between specs:
 
 - `supersedes` / `superseded-by`
-- `depends-on` / `depended-on-by`
+- `depends_on` / `depended-on-by`
 - `references`
-- `conflicts-with`
+- `conflicts_with`
 - `implements` — a work-item spec realises part of a standing spec
 - `amends` — a work-item spec *changed* a standing spec
+
+Edge targets are **ids**. Not links, not paths — the id is the identity, and the
+only authority on where a spec currently lives is the corpus. `sdd format`
+projects them into a generated `## Relationships` wikilink block in the body, so
+tools that build a graph from `[[wikilinks]]` (Obsidian and the like) can see
+the relationships too; the block is machine-owned, excluded from chunking, and
+rewritten from `edges:` whenever the two disagree. The model stays canonical and
+the projection stays disposable.
 
 `sdd-spec-advisor` is responsible for asserting these edges when it drafts or
 finalizes a spec — they are not inferred automatically by `sdd-rag-init`, which
@@ -492,9 +500,9 @@ enforced_by:                       # gates that make this spec's invariants bind
   - EnvelopeProtectorComplianceTests
 edges:
   supersedes: []
-  depends-on: []
+  depends_on: []
   references: []
-  conflicts-with: []
+  conflicts_with: []
   implements: []
   amends: []
 embedding_model: <model id>        # stamped at index time by sdd-rag-init

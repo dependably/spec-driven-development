@@ -29,6 +29,7 @@ running.
 | `sdd doctor` | prove the chain works — endpoint, auth, MCP registration, index |
 | `sdd validate` | check a spec repo's format; what CI runs on every MR |
 | `sdd validate --refs` | check the specs still describe real code; what the **source** repo's CI runs |
+| `sdd format` | write the generated `## Relationships` blocks from `edges:` |
 | `sdd parse --json` | emit the parsed corpus (this is what the indexer consumes) |
 | `sdd update` | regenerate the generated agent files after upgrading |
 

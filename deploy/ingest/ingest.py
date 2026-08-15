@@ -46,9 +46,9 @@ COLLECTION = "specs"
 # never a skip.
 EDGE_RELATIONSHIPS = {
     "supersedes": "SUPERSEDES",
-    "depends-on": "DEPENDS_ON",
+    "depends_on": "DEPENDS_ON",
     "references": "REFERENCES",
-    "conflicts-with": "CONFLICTS_WITH",
+    "conflicts_with": "CONFLICTS_WITH",
     "implements": "IMPLEMENTS",
     "amends": "AMENDS",
 }
