@@ -39,7 +39,7 @@ const ARGS = [
   '--scm-project',
   'group/project',
   '--spec-repo',
-  'https://forge.example.com/group/project.spec.git'
+  'https://scm.example.com/group/project.spec.git'
 ];
 
 test('init configures a repo and re-running changes nothing', () => {

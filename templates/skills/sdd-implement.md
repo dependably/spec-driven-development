@@ -16,7 +16,7 @@ already exists. The spec is your contract; the code is your only output.
 2. Read `.sdd/spec.md`. If there is no spec, stop — the work item goes
    through `sdd-spec-advisor` first. Do not implement from the raw issue
    description alone.
-3. Fetch the issue through the forge named by `scm.type` (its MCP, else `glab` /
+3. Fetch the issue through the SCM named by `scm.type` (its MCP, else `glab` /
    `gh`) and cross-check it against the
    spec's objective and acceptance criteria. If they've diverged (issue
    edited after the spec was drafted), flag it before writing code.

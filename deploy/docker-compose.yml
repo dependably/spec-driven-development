@@ -77,7 +77,7 @@ services:
   # A poll is cheap when nothing changed — ingest checks the remote HEAD with a
   # single `git ls-remote` and exits without embedding if the index is already
   # at that revision. Jitter spreads instances across the window so several
-  # mirrors don't hit the forge on the same minute.
+  # mirrors don't hit the SCM on the same minute.
   ingest-scheduler:
     build:
       context: .

@@ -1,6 +1,6 @@
 ---
 name: sdd-spec-review
-description: Review a merge/pull request against the spec corpus — does the change meet its spec's acceptance criteria, contradict a standing spec's invariants, silently invalidate a standing spec, or make a decision no spec covers. Use when reviewing an MR/PR, or before opening one. Reports only; never writes to the forge and never edits specs. Not a code-quality review.
+description: Review a merge/pull request against the spec corpus — does the change meet its spec's acceptance criteria, contradict a standing spec's invariants, silently invalidate a standing spec, or make a decision no spec covers. Use when reviewing an MR/PR, or before opening one. Reports only; never writes to the SCM and never edits specs. Not a code-quality review.
 ---
 
 # sdd-spec-review
@@ -20,7 +20,7 @@ change is already in. Here it is still a review comment.
 1. Read `.sddconfig` at the repo root; stop with a clear message if missing
    (`sdd init` writes it, alongside your own settings in
    `~/.config/sdd/config`). Use `scm.type` for terminology — MR on GitLab, PR on
-   GitHub — and to pick which forge MCP to read from. If `scm.type` is anything
+   GitHub — and to pick which SCM MCP to read from. If `scm.type` is anything
    but `gitlab`, say that path is untested rather than assuming it behaves the
    same.
 2. Resolve the change under review: the MR/PR if given, otherwise the current
@@ -96,7 +96,7 @@ argued with; one that doesn't just sounds authoritative.
   (*uncovered*), never check 2 (*violation*). Fabricating a rule and reporting
   its breach is the failure that would make this skill worse than nothing — it
   trains reviewers to ignore you, and the one real finding dies with the noise.
-- **Don't write to the forge.** No comments, no approvals, no description edits.
+- **Don't write to the SCM.** No comments, no approvals, no description edits.
   The human posts. `sdd-spec-advisor` is the only skill on the MR surface.
 - **Don't edit specs.** When one needs amending, that is a finding and a handoff
   to `sdd-spec-advisor`, not a fix you apply mid-review.

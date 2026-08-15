@@ -1,4 +1,4 @@
-// .sddconfig and forge detection. The config is committed and hand-edited, so
+// .sddconfig and SCM detection. The config is committed and hand-edited, so
 // what matters is that what we write parses back to what we meant, and that a
 // malformed file is named precisely instead of half-read.
 //
@@ -14,7 +14,7 @@ import { detectScmType, parseRemote, suggestSpecRepoUrl } from '../dist/repo.js'
 
 const CONFIG = {
   scm: { type: 'gitlab', project: 'group/project' },
-  spec_repo: { url: 'https://forge.example.com/group/project.spec.git' }
+  spec_repo: { url: 'https://scm.example.com/group/project.spec.git' }
 };
 
 test('rendered config round-trips', () => {
@@ -76,15 +76,15 @@ test('remotes parse in both scp and URL form', () => {
     project: 'group/project',
     stem: 'git@gitlab.com:group/project'
   });
-  assert.deepEqual(parseRemote('https://forge.example.com/group/sub/project.git'), {
-    host: 'forge.example.com',
+  assert.deepEqual(parseRemote('https://scm.example.com/group/sub/project.git'), {
+    host: 'scm.example.com',
     project: 'group/sub/project',
-    stem: 'https://forge.example.com/group/sub/project'
+    stem: 'https://scm.example.com/group/sub/project'
   });
   assert.equal(parseRemote(null), null);
 });
 
-test('an unrecognised forge host yields no guess', () => {
+test('an unrecognised SCM host yields no guess', () => {
   assert.equal(detectScmType('gitlab.example.com'), 'gitlab');
   assert.equal(detectScmType('github.com'), 'github');
   assert.equal(detectScmType('git.internal.example'), undefined);

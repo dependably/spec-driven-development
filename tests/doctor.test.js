@@ -69,7 +69,7 @@ function setup(endpointOverride, token = 'good-token') {
     '--rag-endpoint', endpointOverride,
     '--rag-token', token,
     '--scm-project', 'g/p',
-    '--spec-repo', 'https://forge.example.com/g/p.spec.git'
+    '--spec-repo', 'https://scm.example.com/g/p.spec.git'
   ], { stdio: 'ignore', env: { ...process.env, XDG_CONFIG_HOME: join(dir, 'xdg') } });
   return dir;
 }
