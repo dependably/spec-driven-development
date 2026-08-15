@@ -26,7 +26,7 @@ allocates it.
 
 ```yaml
 ---
-id: ADR-envelope-encryption-db-secrets   # == the filename stem
+id: ADR-envelope-encryption-db-secrets   # the filename stem starts with this
 title: "Envelope encryption of DB-resident secrets"   # quote it — colons are common
 kind: adr                          # adr | architecture | design | work-item
 status: active                     # draft | in-review | active | superseded | withdrawn
@@ -47,9 +47,9 @@ enforced_by:                       # gates that make this spec's invariants bind
   - NoPlaintextSecretColumnsTests
 edges:
   supersedes: []
-  depends-on: []
+  depends_on: []
   references: []
-  conflicts-with: []
+  conflicts_with: []
   implements: []                   # work-item -> standing spec it realises
   amends: []                       # work-item -> standing spec it changed
 embedding_model: <model id>        # stamped at index time; never hand-written
@@ -66,6 +66,17 @@ purpose. `sdd-housekeeping` compares each `source_refs` path's last source
 commit against it. **Never use the spec file's git mtime instead** — one
 repo-wide cosmetic commit resets every spec's clock at once and silently
 disarms the entire audit.
+
+`edges` targets are **ids, never links or paths** — the id is the identity, and
+`sdd format` projects them into a generated `## Relationships` wikilink block so
+Obsidian-style tools can see the graph. That block is machine-owned: it is
+excluded from chunking, `sdd validate` reports it stale, and `sdd format`
+rewrites it from `edges:`. Editing inside its markers changes nothing.
+
+Prose that names a spec is checked too. `ADR-foo` asserts the spec exists (an id
+that resolves to nothing is an error) and should have a declared edge (a mention
+without one is a warning); `` `ADR-foo` `` in backticks names the identifier and
+asserts nothing.
 
 `corrections` records ticketless fixes to standing specs. Since `amends` edges
 originate only from work-item specs, without it a ticketless correction leaves
@@ -90,8 +101,13 @@ specs/design/         DESIGN-<slug>.md
 specs/work-items/     SPEC-<iid>-<slug>.md
 ```
 
-The filename stem is the `id`, and the subdirectory must match `kind`. Ingest
-asserts both — they catch a spec copied as a starting point and half re-edited.
+The filename stem must **start with** the `id`, and the subdirectory must match
+`kind`. Both are asserted — they catch a spec copied as a starting point and
+half re-edited. Standing specs stem and id are equal in practice; a work item's
+stem carries a slug the id does not (`SPEC-542` in
+`SPEC-542-tenant-content-binding.md`), which is why anything rendering a link to
+a spec resolves `id -> path -> stem` through the corpus rather than guessing a
+filename from an id.
 
 During implementation the work-item spec also lives in the source repo at
 `.sdd/spec.md`, which is gitignored there.

@@ -14,13 +14,41 @@
 
 import { parse as parseYaml } from 'yaml';
 
+import { MarkerError, findMarkedBlock } from '../markers.js';
+
 export const EDGE_TYPES: Record<string, string> = {
   supersedes: 'SUPERSEDES',
-  'depends-on': 'DEPENDS_ON',
+  depends_on: 'DEPENDS_ON',
   references: 'REFERENCES',
-  'conflicts-with': 'CONFLICTS_WITH',
+  conflicts_with: 'CONFLICTS_WITH',
   implements: 'IMPLEMENTS',
   amends: 'AMENDS'
+};
+
+/** Substring `readCorpus` matches to print the corpus-wide fix once. */
+export const LEGACY_EDGE_MESSAGE = 'edge types were renamed in 0.7.0';
+
+/**
+ * The one command that rewrites a whole corpus, printed once per run.
+ *
+ * `perl -pi`, not `sed -i`. BSD sed takes the backup suffix as `-i`'s argument
+ * and GNU sed does not, so there is no `sed -i` spelling that edits in place on
+ * both — `sed -i -E` on macOS silently writes a `.md-E` copy of all 49 files
+ * next to the originals, ready to be committed by anyone who trusted the
+ * instruction. This is a command we hand to someone else to run on a machine we
+ * know nothing about, and `tests/corpus.test.js` executes this exact string.
+ */
+export const LEGACY_EDGE_FIX =
+  "every spec above uses the pre-0.7.0 edge keys — rewrite them all with:\n" +
+  "    grep -rlE '^  (depends-on|conflicts-with):' specs \\\n" +
+  "      | xargs perl -pi -e 's/^  depends-on:/  depends_on:/; " +
+  "s/^  conflicts-with:/  conflicts_with:/'";
+
+/** Renamed in 0.7.0. Present only so the parser can refuse the old spelling by
+ *  name — never to accept it. */
+export const LEGACY_EDGE_KEYS: Record<string, string> = {
+  'depends-on': 'depends_on',
+  'conflicts-with': 'conflicts_with'
 };
 
 /** kind -> the specs/ subdirectory it must live in. */
@@ -47,6 +75,74 @@ const FRONTMATTER_RE = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
 /** Split before every `## ` at line start — the H2 retrieval boundary. */
 const H2_SPLIT_RE = /^(?=## )/m;
 const INVARIANTS_H2_RE = /^## +Invariants\b/im;
+const RELATED_H2_RE = /^## +Relationships\b/im;
+
+/**
+ * The generated `## Relationships` block — the projection of `edges:` into
+ * wikilinks that Obsidian can build a graph from.
+ *
+ * The marked span encloses the whole H2 section, heading included: the section
+ * is machine-owned in its entirety, not an H2 with a marker wrapped around it.
+ * That is what lets the H2 splitter below stay ignorant of markers entirely.
+ */
+export const RELATED_BEGIN = '<!-- sdd:related:begin -->';
+export const RELATED_END = '<!-- sdd:related:end -->';
+
+/**
+ * The body minus machine-owned blocks — what actually gets embedded.
+ *
+ * Responsible for *marker-delimited* blocks only, never for content guessed to
+ * be generated from its heading or shape. That narrowness is what buys the
+ * invariant the projection rests on: anything inside a machine-owned block is
+ * presentation metadata, never retrieval content.
+ *
+ * Never throws. `parseSpec` has already refused a body whose markers do not
+ * pair, so a parsed Spec cannot reach here malformed; an out-of-band caller
+ * that does gets its body back unchanged rather than taking ingest down over a
+ * marker typo.
+ */
+export function retrievableBody(body: string): string {
+  let span;
+  try {
+    span = findMarkedBlock(body, RELATED_BEGIN, RELATED_END);
+  } catch {
+    return body;
+  }
+  if (!span) return body;
+  return (body.slice(0, span.start).replace(/\n+$/, '\n') + body.slice(span.end)).trim();
+}
+
+/**
+ * The single H2 split. Every consumer of the retrieval boundary goes through
+ * here, so there is exactly one expression that decides where a retrieval unit
+ * starts and ends.
+ *
+ * Two `spec.body.split(H2_SPLIT_RE)` calls used to sit twenty lines apart, and
+ * adding a skip to one and not the other is precisely the divergence the header
+ * of this file forbids — a warning describing one boundary while the index used
+ * another.
+ *
+ * Order matters: machine-owned ranges are removed *before* the split, so the
+ * splitter never has to know what a marker is. `## Relationships` is not an H2
+ * that gets specially skipped; it is text that was never presented here.
+ */
+export function retrievalSections(body: string): string[] {
+  return retrievableBody(body).split(H2_SPLIT_RE);
+}
+
+/**
+ * Byte offset where the body starts, so a writer and the parser cannot disagree
+ * about it.
+ *
+ * Exported because anything rewriting a spec file must *splice the original
+ * text*, never rebuild it from `frontmatter + spec.body`: `parseSpec` trims the
+ * body and re-parses the YAML, so a rebuild would attach whitespace and
+ * YAML-restyling churn to every one-line edge change.
+ */
+export function bodyOffset(text: string): number | null {
+  const m = FRONTMATTER_RE.exec(text);
+  return m ? text.length - m[2].length : null;
+}
 
 export interface Spec {
   id: string;
@@ -275,6 +371,22 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
   }
 
   const edges = (meta_.edges as Record<string, unknown[]>) ?? {};
+  // The two kebab-case keys were renamed in 0.7.0 so the whole envelope reads
+  // in one style (`source_refs`, `enforced_by`, `work_item_type` were already
+  // snake_case). The old spelling is *refused by name* rather than quietly
+  // accepted: a fallback would leave two spellings of the same key valid
+  // indefinitely, and the one thing worse than a rename is a rename that never
+  // finishes — the same call 0.2.0 made for `sdd.config.yml` -> `.sddconfig`.
+  // Generic `unknown edge types: ["depends-on"]` would tell an author nothing,
+  // so this names the new key and the command that rewrites a whole corpus.
+  const legacy = Object.keys(edges).filter((k) => k in LEGACY_EDGE_KEYS).sort();
+  if (legacy.length > 0) {
+    const pairs = legacy.map((k) => `'${k}' -> '${LEGACY_EDGE_KEYS[k]}'`).join(', ');
+    // Deliberately short. A whole corpus trips this at once, so the command that
+    // fixes all of it is printed once by `readCorpus`, not 49 times here.
+    fail(`${LEGACY_EDGE_MESSAGE}: ${pairs}`);
+  }
+
   const unknownEdges = Object.keys(edges)
     .filter((k) => !(k in EDGE_TYPES))
     .sort();
@@ -294,6 +406,25 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
     outEdges[k] = ((edges[k] as unknown[]) ?? []).map(String);
   }
 
+  const body = m[2].trim();
+  // The generated block is machine-owned, so its boundary has to be unambiguous
+  // before anything downstream trusts it. A half-marker means a hand edit or a
+  // bad merge: repairing it would silently destroy someone's text, and guessing
+  // would let a hand-written section be embedded or dropped at random. A parse
+  // error rather than a warning, because until it is fixed we cannot say what
+  // should be embedded.
+  try {
+    findMarkedBlock(body, RELATED_BEGIN, RELATED_END);
+  } catch (e) {
+    if (e instanceof MarkerError) {
+      fail(
+        `generated \`## Relationships\` block: ${e.message} — fix the markers by ` +
+          'hand; `sdd format` will not guess where the block ends'
+      );
+    }
+    throw e;
+  }
+
   return {
     id: specId,
     title: String(meta_.title),
@@ -311,7 +442,7 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
     enforced_by: enforcedBy,
     corrections,
     edges: outEdges,
-    body: m[2].trim()
+    body
   };
 }
 
@@ -326,6 +457,16 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
  */
 export function policyWarnings(spec: Spec): string[] {
   const out: string[] = [];
+  // A hand-written `## Relationships` would sit alongside the generated block
+  // rather than being replaced by it, leaving two sections claiming to say what
+  // this spec relates to — and only one of them true. Checked against
+  // `retrievableBody`, so the generated block never trips it.
+  if (RELATED_H2_RE.test(retrievableBody(spec.body))) {
+    out.push(
+      '`## Relationships` is generated from `edges:` — rename this section, or ' +
+        'delete it and let `sdd format` write it'
+    );
+  }
   if (STANDING_KINDS.has(spec.kind) && spec.status === 'active') {
     if (!spec.reviewed_at) {
       out.push('active standing spec has no reviewed_at — it has opted out of drift detection');
@@ -349,7 +490,7 @@ export function policyWarnings(spec: Spec): string[] {
 
 /** Split on ## headings, then cap chunk size. Title prefixed for context. */
 export function chunkBody(spec: Spec): string[] {
-  const sections = spec.body.split(H2_SPLIT_RE);
+  const sections = retrievalSections(spec.body);
   const chunks: string[] = [];
   for (const raw of sections) {
     let section = raw.trim();
@@ -375,11 +516,201 @@ export function chunkBody(spec: Spec): string[] {
  */
 export function oversizedSections(spec: Spec): Array<[string, number, number]> {
   const over: Array<[string, number, number]> = [];
-  for (const raw of spec.body.split(H2_SPLIT_RE)) {
+  for (const raw of retrievalSections(spec.body)) {
     const section = raw.trim();
     if (section.length <= CHUNK_MAX_CHARS) continue;
     const heading = section.split('\n')[0].trim();
     over.push([heading, section.length, Math.ceil(section.length / CHUNK_MAX_CHARS)]);
   }
   return over;
+}
+
+/**
+ * Spec ids named in prose.
+ *
+ * `edges:` is the only place a *relationship* is declared, but prose names specs
+ * constantly, and nothing has ever checked those names: a renamed or deleted
+ * spec leaves dead text behind silently, and a relationship stated only in a
+ * sentence never reaches the graph.
+ *
+ * A known-id set alone cannot find a *dead* reference — an id that is not in the
+ * corpus is by definition not in the set. So a prefix pattern finds candidates
+ * and the known set classifies them.
+ *
+ * The escape hatch is backticks, and it is the reason the masking below is not
+ * optional: `ADR-foo` in prose means "this is a reference to that spec" and is
+ * checked; `` `ADR-foo` `` means "I am naming this identifier" and is not. An
+ * HTML comment would have been worse — invisible in rendered markdown, which is
+ * the self-disarming-audit failure `reviewed_at` exists to prevent.
+ */
+export interface Mention {
+  id: string;
+  /** 1-based, into the body. */
+  line: number;
+}
+
+/** The id namespaces CONVENTIONS fixes. */
+export const ID_PREFIXES = ['ADR', 'ARCH', 'DESIGN', 'SPEC'];
+
+/**
+ * The defaults plus whatever namespaces this corpus actually uses, so a team
+ * with its own prefix gets it checked as soon as one such spec exists — without
+ * this file having to know about it, and without inventing an id grammar the
+ * format does not otherwise have.
+ */
+export function idPrefixes(ids: string[]): string[] {
+  const out = new Set(ID_PREFIXES);
+  for (const id of ids) {
+    const i = id.indexOf('-');
+    if (i > 0) out.add(id.slice(0, i));
+  }
+  return [...out];
+}
+
+/** Replace every character but newlines, so offsets and line numbers survive. */
+function blank(s: string): string {
+  return s.replace(/[^\n]/g, ' ');
+}
+
+/**
+ * Blank the generated block *in place*.
+ *
+ * `retrievableBody` deletes it, which is right for chunking and wrong here: a
+ * block sitting above a mention would shift every line below it, and the
+ * finding would be reported at a line the reader has to hunt around. Same rule
+ * as the code and URL masks — mask, never delete, so an offset into this string
+ * is still an offset into the body.
+ */
+function maskMarkedBlocks(body: string): string {
+  let span;
+  try {
+    span = findMarkedBlock(body, RELATED_BEGIN, RELATED_END);
+  } catch {
+    return body;
+  }
+  if (!span) return body;
+  return body.slice(0, span.start) + blank(body.slice(span.start, span.end)) + body.slice(span.end);
+}
+
+/**
+ * Fenced code blocks.
+ *
+ * Indented (4-space) blocks are deliberately *not* treated as code: list
+ * continuations in this corpus are indented two to four spaces, and masking
+ * them would swallow real mentions.
+ */
+function maskFences(text: string): string {
+  let fence: string | null = null;
+  return text
+    .split('\n')
+    .map((line) => {
+      const open = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (fence === null) {
+        if (open) fence = open[1];
+        return open ? blank(line) : line;
+      }
+      const close = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+      return blank(line);
+    })
+    .join('\n');
+}
+
+/** Inline code spans: a run of N backticks closes on the next run of exactly N. */
+function maskInlineCode(text: string): string {
+  const out = [...text];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i++;
+      continue;
+    }
+    let n = 0;
+    while (text[i + n] === '`') n++;
+    let j = i + n;
+    let close = -1;
+    while (j < text.length) {
+      if (text[j] !== '`') {
+        j++;
+        continue;
+      }
+      let k = 0;
+      while (text[j + k] === '`') k++;
+      if (k === n) {
+        close = j;
+        break;
+      }
+      j += k;
+    }
+    if (close === -1) {
+      i += n;
+      continue;
+    }
+    for (let p = i; p < close + n; p++) if (out[p] !== '\n') out[p] = ' ';
+    i = close + n;
+  }
+  return out.join('');
+}
+
+/**
+ * Link destinations, reference definitions, autolinks and bare URLs — an id in
+ * a URL is a citation, not a claim that the spec exists here.
+ *
+ * Wikilinks are deliberately left alone: `[[ADR-nope]]` written by hand is a
+ * dead reference and should be reported as one.
+ */
+function maskLinkTargets(text: string): string {
+  const out = [...text];
+  for (const re of [/\]\([^)]*\)/g, /^[ \t]*\[[^\]]+\]:[ \t]*\S+/gm, /<[^>\s]+>/g, /\b\w+:\/\/\S+/g]) {
+    for (const m of text.matchAll(re)) {
+      for (let p = m.index; p < m.index + m[0].length; p++) if (out[p] !== '\n') out[p] = ' ';
+    }
+  }
+  return out.join('');
+}
+
+/**
+ * Longest known id at a hyphen boundary; the full greedy candidate if none.
+ *
+ * This is what settles `ADR-foo` against `ADR-foo-bar`. The pattern is greedy,
+ * so prose like "the ADR-foo-driven rollout" arrives here as one candidate; if
+ * only `ADR-foo` is a real spec, that is the mention. The loop stops before the
+ * bare namespace, so a genuinely dead id is reported in full and never as `ADR`.
+ *
+ * The cost is a one-segment typo — `ADR-foo-bra` where `ADR-foo` exists —
+ * resolving to `ADR-foo` and going unreported. Taken deliberately, on the same
+ * grading `refs.ts` uses: a false ERROR on ordinary English is what gets a gate
+ * switched off; a false negative is not.
+ */
+function resolveMention(candidate: string, known: Set<string>): string {
+  for (let s = candidate; s.includes('-'); s = s.slice(0, s.lastIndexOf('-'))) {
+    if (known.has(s)) return s;
+  }
+  return candidate;
+}
+
+export function specMentions(
+  body: string,
+  opts: { prefixes: string[]; known: Set<string> }
+): Mention[] {
+  // The generated block is masked, not removed: it is a projection of `edges:`,
+  // so scanning it would report every link it contains as a prose mention of
+  // the edge it was rendered from — but deleting it would shift the line number
+  // of every mention below it.
+  const text = maskLinkTargets(maskInlineCode(maskFences(maskMarkedBlocks(body))));
+  const re = new RegExp(
+    `(?<![\\w/-])(?:${opts.prefixes.join('|')})-[A-Za-z0-9][A-Za-z0-9-]*`,
+    'g'
+  );
+  const seen = new Map<string, number>();
+  for (const m of text.matchAll(re)) {
+    const after = text.slice(m.index + m[0].length);
+    // `ADR-foo.md` is a path; `see ADR-foo.` is a sentence.
+    if (/^\.[A-Za-z0-9]{1,4}\b/.test(after) || after.startsWith('/')) continue;
+    const id = resolveMention(m[0].replace(/-+$/, ''), opts.known);
+    if (!seen.has(id)) {
+      seen.set(id, text.slice(0, m.index).split('\n').length);
+    }
+  }
+  return [...seen].map(([id, line]) => ({ id, line }));
 }

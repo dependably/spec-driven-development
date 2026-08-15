@@ -6,6 +6,7 @@
  */
 
 import { doctor } from './commands/doctor.js';
+import { format } from './commands/format.js';
 import { init } from './commands/init.js';
 import { parse } from './commands/parse.js';
 import { update } from './commands/update.js';
@@ -20,6 +21,7 @@ Usage:
   sdd update   [repo] [--check]             regenerate agent files after an upgrade
   sdd validate [repo] [--json] [--strict]   check a spec repo's format
                [--refs [--source <dir>]]    ...and that its refs still resolve in code
+  sdd format   [repo] [--check] [--json]    write the generated \`## Relationships\` blocks
   sdd parse    [repo] --json                emit the parsed corpus (used by ingest)
 
 init options:
@@ -39,6 +41,7 @@ init options:
 
 Options:
   --check     verify only; write nothing, exit non-zero on drift
+  --fix       write (the default for \`sdd format\`); the opposite of --check
   --json      machine-readable output
   --strict    treat warnings as failures (what CI uses)
   -h, --help  show this help
@@ -166,6 +169,20 @@ async function main(argv: string[]): Promise<number> {
         strict: parsed.flags.has('--strict'),
         refs: parsed.flags.has('--refs'),
         ...(source !== undefined ? { source } : {})
+      });
+    }
+    case 'format': {
+      const parsed = parseArgs(rest, new Set(['--check', '--fix', '--json']), new Set());
+      if (typeof parsed === 'string') return usageError(parsed);
+      // `--fix` is the default and exists only so a script can say what it
+      // means; asking for both at once is a contradiction, not a preference.
+      if (parsed.flags.has('--check') && parsed.flags.has('--fix')) {
+        return usageError('--check and --fix are opposites; pass one or neither');
+      }
+      return format({
+        repo: parsed.positional[0] ?? '.',
+        check: parsed.flags.has('--check'),
+        json: parsed.flags.has('--json')
       });
     }
     case 'parse': {

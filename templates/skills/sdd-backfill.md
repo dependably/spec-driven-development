@@ -178,6 +178,11 @@ For each chosen candidate:
    lost, and the issue's notes being all system-generated is how you confirm
    it.
 
+   Cite a spec that was never written with the id in backticks — `` `SPEC-88` ``
+   — not bare. A bare id asserts the spec exists, and `sdd validate` reports one
+   that does not as an error; backticks name the identifier without claiming it
+   resolves. That is exactly the case this section is for.
+
 8. **Set `source_refs`** to the files the change actually touched that still
    exist, filtered to the ones that would make the spec wrong if they changed.
    Drop paths that no longer resolve, and say which you dropped.
