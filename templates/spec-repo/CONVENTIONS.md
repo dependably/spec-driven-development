@@ -345,6 +345,14 @@ ADR-x" usually is a relationship; "unlike ADR-x" usually is not, and
 Required H2s per kind. Extra H2s are fine and expected; these are the floor, and
 they must appear with these names so retrieval can rely on them.
 
+H2 sections are also the retrieval unit, and the CLI caps how much of one is
+embedded as a single chunk. A section over the cap still indexes, but it is
+split mid-prose — often mid-table — and the tail retrieves without the heading
+that gives it meaning. `sdd validate` warns, naming the section and its size;
+the fix is editorial, not mechanical: insert a new, topically named H2 at a
+natural boundary rather than trimming to fit. The cap's value belongs to the
+CLI — run `sdd validate` rather than counting characters.
+
 ### `kind: adr`
 
 ```

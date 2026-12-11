@@ -16,6 +16,13 @@ import { fileURLToPath } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 
+// Run from inside a git hook, GIT_DIR and GIT_INDEX_FILE name the enclosing repo,
+// and the fixture repos below would be built in it — overwriting its index and
+// flipping core.bare. git names the variables itself, so the list cannot drift.
+for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n')) {
+  if (name !== '') delete process.env[name];
+}
+
 function git(dir, ...args) {
   execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
 }

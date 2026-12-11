@@ -104,13 +104,44 @@ function optionalString(source: Record<string, unknown>, key: string): string | 
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
-export function parseUserConfig(text: string): UserConfig {
-  let doc: unknown;
+function parsePollInterval(key: string, raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new ConfigError(
+      `${userConfigPath()}: repos.${key}.poll_interval_seconds must be a positive number of seconds`
+    );
+  }
+  return n;
+}
+
+function parseRepoEntry(key: string, value: unknown): RepoUserConfig {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ConfigError(`${userConfigPath()}: repos.${key} must be a mapping`);
+  }
+  const entry = value as Record<string, unknown>;
+  const interval = parsePollInterval(key, entry['poll_interval_seconds']);
+  const token = optionalString(entry, 'token');
+  const specRepoUrl = optionalString(entry, 'spec_repo_url');
+  return {
+    rag_endpoint: requireString(entry, 'rag_endpoint', `repos.${key}`),
+    mcp_server: requireString(entry, 'mcp_server', `repos.${key}`),
+    ...(token ? { token } : {}),
+    ...(interval !== undefined ? { poll_interval_seconds: interval } : {}),
+    ...(specRepoUrl ? { spec_repo_url: specRepoUrl } : {})
+  };
+}
+
+function parseYamlDocument(text: string): unknown {
   try {
-    doc = parseYaml(text);
+    return parseYaml(text);
   } catch (e) {
     throw new ConfigError(`${userConfigPath()} is not valid YAML: ${(e as Error).message}`);
   }
+}
+
+export function parseUserConfig(text: string): UserConfig {
+  const doc = parseYamlDocument(text);
   // An empty file is a legitimate state — `sdd init` creates the file before it
   // has anything to put in it on some paths — and must not read as corrupt.
   if (doc === null || doc === undefined) return { repos: {} };
@@ -126,30 +157,7 @@ export function parseUserConfig(text: string): UserConfig {
 
   const repos: Record<string, RepoUserConfig> = {};
   for (const [key, value] of Object.entries(rawRepos as Record<string, unknown>)) {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-      throw new ConfigError(`${userConfigPath()}: repos.${key} must be a mapping`);
-    }
-    const entry = value as Record<string, unknown>;
-    const rawInterval = entry['poll_interval_seconds'];
-    let interval: number | undefined;
-    if (rawInterval !== undefined && rawInterval !== null) {
-      const n = typeof rawInterval === 'number' ? rawInterval : Number(rawInterval);
-      if (!Number.isFinite(n) || n <= 0) {
-        throw new ConfigError(
-          `${userConfigPath()}: repos.${key}.poll_interval_seconds must be a positive number of seconds`
-        );
-      }
-      interval = n;
-    }
-    repos[key] = {
-      rag_endpoint: requireString(entry, 'rag_endpoint', `repos.${key}`),
-      mcp_server: requireString(entry, 'mcp_server', `repos.${key}`),
-      ...(optionalString(entry, 'token') ? { token: optionalString(entry, 'token') } : {}),
-      ...(interval !== undefined ? { poll_interval_seconds: interval } : {}),
-      ...(optionalString(entry, 'spec_repo_url')
-        ? { spec_repo_url: optionalString(entry, 'spec_repo_url') }
-        : {})
-    };
+    repos[key] = parseRepoEntry(key, value);
   }
   return { repos };
 }

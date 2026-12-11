@@ -14,6 +14,13 @@
 # literal is a copy of a fact the CLI owns: it goes stale on the next release,
 # and silently, since nothing here fails until someone scaffolds a repo and
 # their first pipeline cannot resolve the version.
+#
+# One thing this file cannot do for you: make itself blocking. GitLab's default
+# (`only_allow_merge_if_pipeline_succeeds: false`) lets an MR merge over a red
+# pipeline, so out of the box this job is advisory — visible, ignorable. Enable
+# "Pipelines must succeed" in Settings > Merge requests once
+# `sdd validate . --strict` runs clean on main, so the gate starts by blocking
+# real findings rather than inherited ones.
 
 stages: [validate]
 

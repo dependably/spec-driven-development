@@ -7,6 +7,13 @@
 # Gates a commit on: ESLint and the TypeScript build (both hard gates), plus a
 # fast test run (advisory only).
 
+# Git exports GIT_DIR, GIT_INDEX_FILE and friends to every hook. Left set, they
+# reach `npm test`, and the fixture repos the tests build (`git -C <tmp> init`,
+# `add -A`, `commit`) act on THIS repo instead: one commit had its whole tree
+# replaced by a fixture, and `git init` with GIT_DIR set and no work tree flips
+# core.bare to true. git names the variables itself, so the list cannot drift.
+unset $(git rev-parse --local-env-vars)
+
 echo "🔍 Running pre-commit checks..."
 
 if ! command -v npm &> /dev/null; then

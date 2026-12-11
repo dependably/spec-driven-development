@@ -179,6 +179,12 @@ test('the spec-repo scaffold either copies the template or says it is missing', 
   if (existsSync(join(REPO_ROOT, 'templates', 'spec-repo'))) {
     assert.equal(result.code, 0, result.stderr);
     assert.ok(existsSync(join(dir, 'taxonomy.yml')), 'scaffold must include taxonomy.yml');
+    // GitLab's default leaves the scaffolded pipeline advisory — a red run
+    // blocks nothing until "Pipelines must succeed" is turned on. The
+    // scaffold's own "Next:" steps must say so, not just the template.
+    assert.match(result.stdout, /Pipelines must succeed/);
+    const ci = readFileSync(join(dir, '.gitlab-ci.yml'), 'utf8');
+    assert.match(ci, /only_allow_merge_if_pipeline_succeeds/);
   } else {
     assert.equal(result.code, 2);
     assert.match(result.stderr, /ships no spec-repo template/);

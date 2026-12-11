@@ -83,6 +83,65 @@ function makeSourceSearcher(source: string): (name: string) => boolean | undefin
   };
 }
 
+function checkSourceRef(
+  spec: Spec,
+  ref: string,
+  source: string,
+  errors: string[],
+  warnings: string[]
+): void {
+  const [refPath, symbol] = splitSourceRef(ref);
+  const full = join(source, refPath);
+  if (!existsSync(full)) {
+    errors.push(
+      `${spec.id}: source_refs '${ref}' does not exist in the source repo — ` +
+        'the spec describes code that has moved or gone'
+    );
+    return;
+  }
+  if (symbol === null) return;
+
+  // A symbol anchor on a directory is not a rename, it is a malformed ref:
+  // there is no file to look in, so it can never resolve.
+  if (statSync(full).isDirectory()) {
+    errors.push(
+      `${spec.id}: source_refs '${ref}' anchors a symbol on a directory — ` +
+        'a symbol anchor needs a file'
+    );
+    return;
+  }
+  let text: string;
+  try {
+    text = readFileSync(full, 'utf8');
+  } catch (e) {
+    warnings.push(`${spec.id}: source_refs '${ref}' could not be read (${(e as Error).message})`);
+    return;
+  }
+  if (!text.includes(symbol)) {
+    warnings.push(
+      `${spec.id}: source_refs '${ref}' — the file exists but '${symbol}' does not appear ` +
+        'in it; a rename looks exactly like this, so confirm before editing the spec'
+    );
+  }
+}
+
+function checkGate(
+  spec: Spec,
+  gate: string,
+  search: (name: string) => boolean | undefined,
+  warnings: string[]
+): void {
+  const found = search(gate);
+  // Not a git repo, or git failed. "We could not look" is not "it is gone".
+  if (found === undefined) return;
+  if (!found) {
+    warnings.push(
+      `${spec.id}: enforced_by '${gate}' appears nowhere in the source repo — ` +
+        'the spec claims an invariant is binding, but the gate that bound it is gone'
+    );
+  }
+}
+
 export function checkRefs(specs: Spec[], sourceDir: string): RefsReport {
   const source = resolve(sourceDir);
   const errors: string[] = [];
@@ -98,54 +157,12 @@ export function checkRefs(specs: Spec[], sourceDir: string): RefsReport {
 
     for (const ref of spec.source_refs) {
       refs++;
-      const [refPath, symbol] = splitSourceRef(ref);
-      const full = join(source, refPath);
-      if (!existsSync(full)) {
-        errors.push(
-          `${spec.id}: source_refs '${ref}' does not exist in the source repo — ` +
-            'the spec describes code that has moved or gone'
-        );
-        continue;
-      }
-      if (symbol === null) continue;
-
-      // A symbol anchor on a directory is not a rename, it is a malformed ref:
-      // there is no file to look in, so it can never resolve.
-      if (statSync(full).isDirectory()) {
-        errors.push(
-          `${spec.id}: source_refs '${ref}' anchors a symbol on a directory — ` +
-            'a symbol anchor needs a file'
-        );
-        continue;
-      }
-      let text: string;
-      try {
-        text = readFileSync(full, 'utf8');
-      } catch (e) {
-        warnings.push(`${spec.id}: source_refs '${ref}' could not be read (${(e as Error).message})`);
-        continue;
-      }
-      if (!text.includes(symbol)) {
-        warnings.push(
-          `${spec.id}: source_refs '${ref}' — the file exists but '${symbol}' does not appear ` +
-            'in it; a rename looks exactly like this, so confirm before editing the spec'
-        );
-      }
+      checkSourceRef(spec, ref, source, errors, warnings);
     }
 
     for (const gate of spec.enforced_by) {
       gates++;
-      const found = search(gate);
-      if (found === undefined) {
-        // Not a git repo, or git failed. "We could not look" is not "it is gone".
-        continue;
-      }
-      if (!found) {
-        warnings.push(
-          `${spec.id}: enforced_by '${gate}' appears nowhere in the source repo — ` +
-            'the spec claims an invariant is binding, but the gate that bound it is gone'
-        );
-      }
+      checkGate(spec, gate, search, warnings);
     }
   }
 

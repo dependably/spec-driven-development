@@ -92,7 +92,9 @@ export function ensureSddIgnored(repo: string, check: boolean): IgnoreOutcome {
   if (check) return 'would-add';
   const path = join(repo, '.gitignore');
   const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  const prefix = current === '' ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+  let prefix = '\n\n';
+  if (current === '') prefix = '';
+  else if (current.endsWith('\n')) prefix = '\n';
   writeFileSync(
     path,
     `${current}${prefix}# spec working state in source repos (methodology convention)\n${SDD_IGNORE_ENTRY}\n`

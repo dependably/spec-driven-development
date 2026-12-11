@@ -159,7 +159,50 @@ test('a taxonomy group written as a mapping is named, not a raw TypeError', () =
     (e) => e instanceof SpecFormatError && /group 'area' must be a list of terms/.test(e.message)
   );
   // A group left empty is a normal intermediate state, not a malformation.
-  assert.deepEqual([...loadTaxonomy('a:\n  - x\nb:\n')], ['x']);
+  assert.deepEqual([...loadTaxonomy('a:\n  - x\nb:\n').terms], ['x']);
+});
+
+// --- pending: terms ----------------------------------------------------------
+//
+// The coverage checklist and the controlled vocabulary used to be one list, so
+// naming a subsystem before speccing it meant accepting a permanent coverage
+// finding. `pending:` is where a term waits, visibly, without being usable.
+
+test('a term under pending: is parked, not vocabulary', () => {
+  const t = loadTaxonomy('area:\n  - storage\npending:\n  - billing\n');
+  assert.deepEqual([...t.terms], ['storage']);
+  assert.deepEqual([...t.pending], ['billing']);
+});
+
+test('a term both live and pending is refused — the file must say one thing', () => {
+  assert.throws(
+    () => loadTaxonomy('area:\n  - storage\npending:\n  - storage\n'),
+    (e) => e instanceof SpecFormatError && /'storage' is listed both as a live term/.test(e.message)
+      && /pick one/.test(e.message)
+  );
+});
+
+test('pending terms do not rescue a taxonomy that defines none', () => {
+  // Nothing can be tagged with a pending term, so a file holding only those has
+  // exactly as much vocabulary as an empty one — but it has visible terms in it,
+  // so "defines no terms" reads as a bug unless it says why.
+  assert.throws(
+    () => loadTaxonomy('pending:\n  - billing\n  - search\n'),
+    (e) => e instanceof SpecFormatError && /defines no terms/.test(e.message)
+      && /the 2 pending: term\(s\) are placeholders, not yet usable/.test(e.message)
+  );
+});
+
+test('a spec tagging a pending term is told to promote it, not that it does not exist', () => {
+  // The generic "not in taxonomy.yml" would send the author to add a term the
+  // file already contains.
+  const tax = loadTaxonomy('concern:\n  - auth\npending:\n  - billing\n');
+  assert.throws(
+    () => parseSpec(spec(OK.replace('[auth]', '[billing]')), 'adr/ADR-x.md', tax),
+    (e) => e instanceof SpecFormatError
+      && /components lists pending taxonomy term\(s\): \["billing"\]/.test(e.message)
+      && /move them out of pending:/.test(e.message)
+  );
 });
 
 // --- the retrieval boundary --------------------------------------------------

@@ -9,6 +9,16 @@ You stand up (or wipe and rebuild) an index from spec-repo. This is a
 deliberate, operator-triggered action — confirm before destroying an
 existing index.
 
+**One stack serves one project's corpus.** The compose bundle indexes a single
+spec repo into a single Qdrant collection and Neo4j database, and nothing in the
+query API namespaces by project — point two projects' `sdd init` at one endpoint
+and the second project retrieves the first project's specs, silently. To serve a
+second project from the same host, run a second stack: its own compose project
+name (`docker compose -p <project>-rag`), its own host ports, its own volumes,
+and a distinct MCP server name per source repo (`sdd init --mcp-server <name>`).
+`sdd doctor` compares the index's ingested revision against the spec repo named
+in `.sddconfig`, which is what catches a wrong-corpus endpoint after the fact.
+
 ## Inputs (ask if not provided)
 
 - Spec-repo **git URL** and a **read credential** (deploy token /
@@ -55,6 +65,9 @@ existing index.
 
 - Don't run automatically or on a schedule — incremental drift checking is
   `sdd-housekeeping`'s job; you are the escalation, not the habit.
+- Don't point a second project at an existing stack — one stack, one corpus.
+  Stand up a separate stack (own compose project name, ports, volumes, MCP
+  server name) instead.
 - Don't touch source repos or GitLab.
 - Don't index anything but spec-repo — source is excluded from the corpus
   by design.

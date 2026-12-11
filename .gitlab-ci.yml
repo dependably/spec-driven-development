@@ -18,16 +18,28 @@
 #   test           lint, spelling, unit tests, secret scan, SonarQube, npm-check
 #   build          `npm run build` (tsc) then `npm pack` the publishable tarball
 #   sbom           CycloneDX SBOM on every pipeline, kept as an artifact
-#   sbom-publish   upload the SBOM to Dependency-Track on the default branch
+#   sbom-publish   upload the SBOM to Dependency-Track on the default branch;
+#                  `sbom-publish-dependably` sends the same file to our own
+#                  Dependably instance (advisory until its token is confirmed)
 #   publish        manual gate — `publish` on a vX.Y.Z tag (real version, `latest`),
 #                  `publish-dev` on main (`<version>-dev.<iid>.<sha>`, `dev` tag)
-#   publish-github manual gate on a vX.Y.Z tag — mirrors the default branch +
-#                  tags to the public GitHub repo, reachable only after every
-#                  earlier stage has passed
+#   publish-github manual gate on a vX.Y.Z tag — mirrors that release to the
+#                  public GitHub repo as one signed squash commit plus a signed
+#                  tag, reachable only after every earlier stage has passed
 #
 # Releases are TAG-DRIVEN: push a `vX.Y.Z` tag on main. Both publish gates and the
-# mirror gate appear on that tag's pipeline, so the tag exists when GitHub receives
-# `--tags` and the public npm publish fires there.
+# mirror gate appear on that tag's pipeline, so GitHub receives the release commit
+# and its tag in one atomic push and the public npm publish fires there.
+#
+# THE GITHUB MIRROR IS NOT A COPY OF THIS HISTORY. The GitHub repositories carry a
+# "Require signed commits" ruleset on every branch, and GitLab history is unsigned,
+# so pushing it as-is is rejected. `ci/mirror-to-github.sh` instead writes ONE
+# commit per mirror run — this commit's tree on top of GitHub's current head,
+# SSH-signed by the release bot — and a signed annotated tag at that commit. GitHub
+# `main` is therefore a chain of signed squash commits, each carrying a
+# `GitLab-Source: <sha>` trailer naming the GitLab commit it was built from. The
+# trees are identical; the commit SHAs are not, and a tag names a different commit
+# on each side. Only the tag being released is pushed, never `--tags`.
 #
 # PROTECTED REFS. `main` is protected (push: no one, merge: developers+), so every
 # change lands through a merge request.
@@ -36,7 +48,22 @@
 # now also the credential boundary: publishing requires REGISTRY_PUBLISH_KEY, a
 # protected + masked variable with no fallback (see `.publish_auth`), so GitLab
 # exposes it only on protected refs. If `v*` is not protected, the publish job fails
-# closed on an empty variable rather than falling back to a weaker credential.
+# closed on an empty variable rather than falling back to a weaker credential. The
+# mirror has the same boundary: its signing key is protected too, and the script
+# stops on an empty RELEASE_SIGNING_KEY_B64 before it contacts GitHub.
+#
+# Mirror variables, all GROUP-level (nothing to set on this project):
+#   GITHUB_TOKEN             Masked — contents:write on the GitHub mirror
+#   RELEASE_SIGNING_KEY_B64  Protected + Masked — base64 of the release bot's
+#                            passphrase-less SSH signing key
+#   RELEASE_BOT_EMAIL        a verified email of the GitHub account that holds
+#                            that key; GitHub marks the commit Verified only
+#                            when the committer email matches
+#
+# SBOM variables:
+#   dependencyTrack_url / dependencyTrack_token   Dependency-Track (`sbom-publish`)
+#   DEPENDABLY_SBOM_TOKEN    Masked — token with the `sbom:upload` capability, for
+#                            `sbom-publish-dependably` against REGISTRY_URL
 
 workflow:
   rules:
@@ -50,7 +77,11 @@ workflow:
 
 default:
   # Node 22 is the package's `engines.node` floor; the GitHub matrix also covers 24.
-  image: node:22
+  # Through the pull-through mirror and pinned by digest, like every image here:
+  # a bare `node:22` pulled from Docker Hub on every job, and MR !35's lint,
+  # spelling, unit-tests and npm-check all died in prepare_executor on `lookup
+  # production.cloudfront.docker.com: no such host` before running a line.
+  image: ${DEP_IMAGE_REGISTRY}/library/node:22@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384
   interruptible: true
 
 stages:
@@ -211,7 +242,7 @@ npm-check:
   stage: test
   <<: *npm_install
   script:
-    - npx -y @dependably/npm-check@1.8.0 audit package-lock.json
+    - npx -y @dependably/npm-check@1.10.1 audit package-lock.json
 
 # Secret scan — fail the pipeline if a committed secret is detected. Pinned by
 # digest so the scanner version can't drift, and deliberately the same digest as
@@ -220,7 +251,7 @@ npm-check:
 secret-scan:
   stage: test
   image:
-    name: trufflesecurity/trufflehog:3.95.3@sha256:9cc33bb080cac0efbbf228a17667172875b529eeeab01efcc4697adfb55f568a
+    name: ${DEP_IMAGE_REGISTRY}/trufflesecurity/trufflehog:3.95.3@sha256:9cc33bb080cac0efbbf228a17667172875b529eeeab01efcc4697adfb55f568a
     entrypoint: [""]
   variables:
     GIT_DEPTH: "0"
@@ -281,7 +312,7 @@ sonar-coverage:
 sonarqube-check:
   stage: test
   image:
-    name: sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1@sha256:23ca0f137965d9dff2198074043fd48d386280bc5d0ccac8c8349cea4cf096a9
+    name: ${DEP_IMAGE_REGISTRY}/sonarsource/sonar-scanner-cli:12.1.0.3233_8.0.1@sha256:23ca0f137965d9dff2198074043fd48d386280bc5d0ccac8c8349cea4cf096a9
     entrypoint: [""]
   needs:
     - job: sonar-coverage
@@ -344,7 +375,7 @@ sbom:
 # keeps `-F "bom=@sbom.json"`.
 sbom-publish:
   stage: sbom-publish
-  image: alpine:3
+  image: ${DEP_IMAGE_REGISTRY}/library/alpine:3@sha256:5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11
   # External write — never auto-cancel mid-upload.
   interruptible: false
   needs:
@@ -443,6 +474,79 @@ sbom-publish:
           ;;
       esac
 
+# Publish the same SBOM to our own Dependably instance's Projects page (the
+# product dogfooding its own intake), alongside Dependency-Track rather than
+# instead of it. PUT /api/v1/sbom takes the CycloneDX JSON as the raw body and the
+# target in the query string: `autoCreate` stands the project and version up on
+# first upload, `isLatest` promotes it, and a re-upload of the same version is a
+# merge, not a duplicate. The version label is `main` for the moving head and never asks for promotion, so `latest`
+# stays on a shipped release and a released version's inventory is never overwritten by
+# unreleased code (same convention as dependably-community). Same shape as dependably-mcp's job of the same name,
+# minus the SARIF half — this repo produces no reachability SARIF.
+#
+# Authenticates with DEPENDABLY_SBOM_TOKEN, a token minted with the "SBOM upload"
+# scope: the endpoint checks the `sbom:upload` capability, which the npm read and
+# publish tokens do not carry, so REGISTRY_KEY cannot stand in for it.
+#
+# `allow_failure: true` is deliberate and temporary. When this job was added it
+# was not known whether DEPENDABLY_SBOM_TOKEN is in scope for this project. The
+# job still FAILS on an empty token — it does not skip — so a missing variable
+# shows as an orange warning on main with the reason in the trace, rather than a
+# silent no-op or a red default branch. A warning here is NO SIGNAL, not a
+# published SBOM. Remove `allow_failure` once a main pipeline has uploaded.
+#
+# The project name is the repository name rather than the scoped package name:
+# it travels in a query string, where `@dependably/sdd` would need escaping.
+sbom-publish-dependably:
+  stage: sbom-publish
+  image: ${DEP_IMAGE_REGISTRY}/library/alpine:3@sha256:5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11
+  # External write — never auto-cancel mid-upload.
+  interruptible: false
+  needs:
+    - job: sbom
+      artifacts: true
+  resource_group: sbom-publish-dependably
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  allow_failure: true
+  script:
+    - apk add --no-cache curl
+    - |
+      if [ -z "${REGISTRY_URL:-}" ] || [ -z "${DEPENDABLY_SBOM_TOKEN:-}" ]; then
+        echo "ERROR: REGISTRY_URL and DEPENDABLY_SBOM_TOKEN must be set as CI/CD variables." >&2
+        echo "       DEPENDABLY_SBOM_TOKEN needs the 'SBOM upload' scope. If it is Protected and" >&2
+        echo "       still empty here, this ref is not protected. Nothing was uploaded: this" >&2
+        echo "       job is allow_failure:true, so this is a visible NO-SIGNAL, not a pass." >&2
+        exit 1
+      fi
+    - |
+      set -eu
+      if [ ! -s sbom.json ]; then
+        echo "ERROR: sbom.json (from the sbom job artifact) is missing. Directory contents:" >&2
+        ls -la >&2
+        exit 1
+      fi
+      BASE="${REGISTRY_URL%/}"
+      PROJECT="spec-driven-development"
+      VERSION="${CI_COMMIT_TAG:-main}"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then IS_LATEST=true; else IS_LATEST=false; fi
+      if [ -z "$VERSION" ]; then
+        echo "ERROR: could not determine version from package.json." >&2
+        exit 1
+      fi
+      echo "Publishing SBOM ($(wc -c < sbom.json) bytes) for $PROJECT@$VERSION to $BASE/api/v1/sbom"
+      status=$(curl -sS -o /tmp/sbom.out -w '%{http_code}' \
+        -X PUT "$BASE/api/v1/sbom?projectName=$PROJECT&projectVersion=$VERSION&autoCreate=true&isLatest=$IS_LATEST" \
+        -H "Authorization: Bearer $DEPENDABLY_SBOM_TOKEN" \
+        -H "Content-Type: application/json" \
+        -H "Accept: application/json, application/problem+json" \
+        --data-binary @sbom.json)
+      case "$status" in
+        200) echo "✓ SBOM uploaded to Dependably:"; cat /tmp/sbom.out; echo;;
+        403) echo "SBOM upload to Dependably refused (HTTP 403): DEPENDABLY_SBOM_TOKEN lacks the sbom:upload capability. Mint it with the SBOM upload scope in Dependably (Tokens)." >&2; cat /tmp/sbom.out >&2; exit 1;;
+        *) echo "SBOM upload to Dependably failed (HTTP $status):" >&2; cat /tmp/sbom.out >&2; exit 1;;
+      esac
+
 # Release publish to our own registry — the real version, under `latest`.
 #
 # Publishes the tarball the `build` stage already packed, so what reaches the
@@ -536,16 +640,30 @@ publish-dev:
   after_script:
     - rm -f "$CI_PROJECT_DIR/.npmrc.publish" "$CI_PROJECT_DIR/.npmrc.read"
 
-# Mirror the default branch + tags to the public GitHub repo, which then runs its
-# own pipeline and publishes to PUBLIC npm with provenance. Manual, last stage,
-# tag-only: reachable only once every earlier gate has passed, so nothing reaches
-# the public mirror that has not been linted, spell-checked, tested, scanned and
-# packed here.
+# Mirror this release to the public GitHub repo, which then runs its own pipeline
+# and publishes to PUBLIC npm with provenance. Manual, last stage, tag-only:
+# reachable only once every earlier gate has passed, so nothing reaches the public
+# mirror that has not been linted, spell-checked, tested, scanned and packed here.
 #
 # The `publish` stage now sits in front of this one, and a pending manual job with
 # `allow_failure: false` holds the pipeline at its stage — so the internal
 # registry is served first and the public release cannot go out ahead of the
 # version we dogfood. That ordering is deliberate; do not move this stage earlier.
+#
+# What is pushed is NOT this repository's history. GitHub requires every commit
+# on every branch to be signed and GitLab history is not, so
+# `ci/mirror-to-github.sh` (shared across the suite; same model as
+# dependably-community's build/release-to-github.sh) writes one SSH-signed squash
+# commit holding this tag's tree on top of GitHub's current `main`, plus a signed
+# annotated tag at that commit, and pushes the two atomically with no `--force`.
+# The squash commit carries a `GitLab-Source:` trailer, which the next run reads
+# back as its drift guard: GitHub's head must trace to an ancestor of the commit
+# being mirrored, or the job stops rather than overwrite it.
+#
+# Needs GITHUB_TOKEN, RELEASE_SIGNING_KEY_B64 and RELEASE_BOT_EMAIL, all
+# group-level. The signing key is protected, so it is present only because `v*`
+# is a protected tag; on an unprotected ref the script fails closed on the empty
+# variable.
 publish-github:
   stage: mirror
   # Through the pull-through mirror and pinned by digest, like every other image
@@ -557,8 +675,8 @@ publish-github:
   #      production.cloudfront.docker.com: no such host` — 16 minutes apart, so
   #      not a blip — while the other eight jobs ran from cache. Routing through
   #      the mirror means the fetch happens server-side and the runner never needs
-  #      Docker Hub at all; the digest keeps the image holding GITHUB_TOKEN
-  #      in its argv from changing under us between releases.
+  #      Docker Hub at all; the digest keeps the image that handles GITHUB_TOKEN
+  #      and the signing key from changing under us between releases.
   #   2. alpine/git's ENTRYPOINT is `git`, so the runner's shell wrapper would run
   #      as `git sh ...` and fail. `entrypoint: [""]` clears it. This job has never
   #      completed a pull, so that had not surfaced yet — dependably-community hit
@@ -576,37 +694,16 @@ publish-github:
       when: manual
   variables:
     GIT_STRATEGY: clone
+    # Full history: the drift guard resolves GitHub's head back to a commit here.
     GIT_DEPTH: "0"
   script:
-    - |
-      set -eu
-      # GITHUB_TOKEN is the suite-wide name — the same masked variable
-      # dependably-community's build/release-to-github.sh reads. This job used to
-      # invent GITHUB_MIRROR_TOKEN/GITHUB_MIRROR_REPO, which nothing else in the
-      # suite sets, so it failed its own guard on the first tag that reached it
-      # (job 106005) with both variables reported missing at once.
-      : "${GITHUB_TOKEN:?GITHUB_TOKEN must be set (masked CI/CD variable)}"
-      # The destination is a constant, not a CI variable. It is the thing being
-      # verified, and a repo read from a mutable variable cannot verify itself —
-      # anyone who can set a variable could redirect the mirror push. It agrees
-      # with package.json's `repository` field by hand; both name the canonical
-      # public home.
-      EXPECTED_REPO="dependably/spec-driven-development"
-      # The token travels as an HTTP Authorization header, not embedded in the
-      # remote URL. A URL credential lands in process listings and in git's own
-      # remote-tracking ref storage; the previous `https://x-access-token:$TOKEN@`
-      # form claimed argv-only exposure, but argv IS the process listing. Same
-      # shape as release-to-github.sh, which documents the identical reasoning.
-      git remote remove github 2>/dev/null || true
-      git remote add github "https://github.com/${EXPECTED_REPO}.git"
-      AUTH_HEADER="AUTHORIZATION: basic $(printf 'oauth2:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-      # Verify the remote resolves to the repo we intended before authenticating
-      # against it, so a typo pushes nowhere rather than somewhere.
-      ACTUAL_URL=$(git remote get-url github)
-      case "$ACTUAL_URL" in
-        *"${EXPECTED_REPO}.git") ;;
-        *) echo "ERROR: github remote does not point at ${EXPECTED_REPO}" >&2; exit 1 ;;
-      esac
-      git -c http.extraHeader="$AUTH_HEADER" push github "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
-      git -c http.extraHeader="$AUTH_HEADER" push github "refs/tags/${CI_COMMIT_TAG}"
-      echo "Mirrored ${CI_COMMIT_TAG} to ${EXPECTED_REPO}; its pipeline publishes to npm."
+    # The image has no bash, which the script needs. openssh-keygen is already in
+    # the pinned image; it is listed so a future re-pin cannot silently drop it.
+    - apk add --no-cache bash openssh-keygen
+    # The destination is a literal, not a CI variable. It is the thing being
+    # verified, and a repo read from a mutable variable cannot verify itself —
+    # anyone who can set a variable could redirect the mirror push. It agrees with
+    # package.json's `repository` field by hand; both name the canonical public
+    # home. GITHUB_TOKEN travels as an HTTP Authorization header inside the script,
+    # never in the remote URL or on a command line.
+    - bash ci/mirror-to-github.sh dependably/spec-driven-development

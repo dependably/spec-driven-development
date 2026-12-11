@@ -19,6 +19,11 @@
 #   valid term. Group names exist so a human reading the file can see the axes.
 # - Adding a term is a deliberate MR against this file, not a side effect of
 #   writing a spec. That is the whole point: tags cannot drift into freeform.
+# - Terms you want to name before any spec exists go under the reserved
+#   `pending:` group. A pending term is not yet a valid `components:` value and
+#   is left out of the "no spec at all" coverage line — move it into a real
+#   group (same MR as the first spec that uses it, if you like) to activate it.
+#   One term per line, so parallel MRs merge cleanly.
 # - A spec lists at least one term, from any group. Most list two or three:
 #   one assembly or plane, plus the concern it is about.
 #
@@ -42,3 +47,7 @@ concern:
   # Cross-cutting subsystems. The strongest candidates are the ones that map to
   # a named CI guard or compliance-test family, because those already exist.
   # - tenancy         # org resolution, isolation, deployment mode
+
+pending:
+  # Reserved group name. Vocabulary named ahead of its first spec — parked
+  # here, promoted into a real group by the MR that writes that spec.

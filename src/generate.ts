@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { applyBlock, findBlock, renderBlock } from './claudemd.js';
 import { SddConfig } from './config.js';
 import { packageRoot, packageVersion, templatePath } from './paths.js';
+import { trimTrailing } from './text.js';
 
 export interface GenerateOptions {
   /** Report what would change and write nothing. */
@@ -94,18 +95,40 @@ function renderSkills(repo: string, opts: GenerateOptions, out: string[]): boole
     // committed config — including in a repo initialised with --no-claude-md,
     // where the CLAUDE.md block that used to be the only version-bearing
     // artefact does not exist.
-    const stamped = `${body.replace(/\n+$/, '')}\n\n${FOOTER(version)}\n`;
+    const stamped = `${trimTrailing(body, '\n')}\n\n${FOOTER(version)}\n`;
     if (writeIfDifferent(join(repo, '.claude', 'skills', name, 'SKILL.md'), stamped, opts.check)) {
       changed = true;
     }
     rendered++;
   }
+  const verb = opts.check ? 'drift ' : 'wrote ';
   out.push(
     changed
-      ? `${opts.check ? 'drift ' : 'wrote '} ${rendered} skill(s) under .claude/skills/`
+      ? `${verb} ${rendered} skill(s) under .claude/skills/`
       : `ok     ${rendered} skill(s) under .claude/skills/ already current`
   );
   return changed;
+}
+
+/** The CLAUDE.md block: replaced in place when present, appended otherwise. */
+function renderClaudeMd(repo: string, config: SddConfig, check: boolean, out: string[]): boolean {
+  const path = join(repo, CLAUDE_MD);
+  const block = renderBlock(config);
+  const existing = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  // findBlock throws on malformed markers; the caller reports that rather than
+  // rewriting a file whose boundaries it cannot establish.
+  const span = findBlock(existing);
+  if (span && existing.slice(span.start, span.end) === block) {
+    out.push(`ok     ${CLAUDE_MD} block already current`);
+    return false;
+  }
+  const next = applyBlock(existing, block);
+  if (!check) writeFileSync(path, next);
+  let how = 'appended';
+  if (span) how = 'replaced in place';
+  else if (existing === '') how = 'file created';
+  out.push(`${check ? 'drift ' : 'wrote '} ${CLAUDE_MD} sdd block (${how})`);
+  return true;
 }
 
 export function generateAgentFiles(
@@ -117,21 +140,7 @@ export function generateAgentFiles(
   let changed = false;
 
   if (opts.claudeMd) {
-    const path = join(repo, CLAUDE_MD);
-    const block = renderBlock(config);
-    const existing = existsSync(path) ? readFileSync(path, 'utf8') : '';
-    // findBlock throws on malformed markers; the caller reports that rather than
-    // rewriting a file whose boundaries it cannot establish.
-    const span = findBlock(existing);
-    if (span && existing.slice(span.start, span.end) === block) {
-      messages.push(`ok     ${CLAUDE_MD} block already current`);
-    } else {
-      const next = applyBlock(existing, block);
-      if (!opts.check) writeFileSync(path, next);
-      changed = true;
-      const how = span ? 'replaced in place' : existing === '' ? 'file created' : 'appended';
-      messages.push(`${opts.check ? 'drift ' : 'wrote '} ${CLAUDE_MD} sdd block (${how})`);
-    }
+    changed = renderClaudeMd(repo, config, opts.check, messages);
   } else {
     messages.push(`skip   ${CLAUDE_MD} (--no-claude-md)`);
   }

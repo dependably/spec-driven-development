@@ -33,6 +33,7 @@ import {
 import { generateAgentFiles } from '../generate.js';
 import { templatePath, packageVersion } from '../paths.js';
 import {
+  IgnoreOutcome,
   detectScmType,
   ensureSddIgnored,
   gitRemote,
@@ -98,6 +99,19 @@ function positiveInt(raw: string, flag: string): number {
   return n;
 }
 
+/** Fold one chunk of raw keypresses into the answer; `done` once Enter arrives. */
+function applyKeys(answer: string, chunk: string): { answer: string; done: boolean } {
+  let text = answer;
+  for (const ch of chunk) {
+    if (ch === '\r' || ch === '\n') return { answer: text, done: true };
+    // Ctrl-C has to stay Ctrl-C with echo off, or the prompt is a trap.
+    if (ch === '\u0003') { process.stdout.write('\n'); process.exit(130); }
+    if (ch === '\u007f' || ch === '\b') { text = text.slice(0, -1); continue; }
+    text += ch;
+  }
+  return { answer: text, done: false };
+}
+
 /** Reading a secret must not echo it, and must not be mistaken for a prompt
  *  that was skipped. Node gives no portable no-echo readline, so the token is
  *  read with terminal echo switched off around the question. */
@@ -111,15 +125,9 @@ async function askSecret(question: string): Promise<string> {
     stdin.resume();
     stdin.setEncoding('utf8');
     for await (const chunk of stdin) {
-      let done = false;
-      for (const ch of chunk as string) {
-        if (ch === '\r' || ch === '\n') { done = true; break; }
-        // Ctrl-C has to stay Ctrl-C with echo off, or the prompt is a trap.
-        if (ch === '\u0003') { process.stdout.write('\n'); process.exit(130); }
-        if (ch === '\u007f' || ch === '\b') { answer = answer.slice(0, -1); continue; }
-        answer += ch;
-      }
-      if (done) break;
+      const read = applyKeys(answer, chunk as string);
+      answer = read.answer;
+      if (read.done) break;
     }
   } finally {
     if (typeof stdin.setRawMode === 'function') stdin.setRawMode(wasRaw);
@@ -134,36 +142,33 @@ interface Resolved {
   developer: RepoUserConfig;
 }
 
-/**
- * The two halves are resolved together because they are answered together —
- * one conversation, split by ownership on the way out rather than asked twice.
- */
-async function resolveConfig(
-  opts: InitOptions,
-  legacy?: LegacyRag,
-  /** The project half already on disk, when there is one. A migration re-renders
-   *  the file, so without this every value it already states would have to be
-   *  supplied again — and a non-interactive run simply fails on the first one it
-   *  cannot derive, which is how migrating a correctly-configured repo ends in
-   *  "no spec repo URL". */
-  known?: SddConfig
-): Promise<Resolved> {
-  const remote = parseRemote(gitRemote(opts.repo));
-  const interactive = !opts.yes && process.stdin.isTTY === true && process.stdout.isTTY === true;
+type Remote = ReturnType<typeof parseRemote>;
 
+async function resolveScmType(
+  opts: InitOptions,
+  interactive: boolean,
+  remote: Remote,
+  known?: SddConfig
+): Promise<string> {
   const detectedType = known?.scm.type ?? (remote ? detectScmType(remote.host) : undefined);
+  const fallback = detectedType ?? CONFIG_DEFAULTS.scmType;
   const scmType =
-    opts.scmType ??
-    (interactive
-      ? await ask('SCM (gitlab|github)', detectedType ?? CONFIG_DEFAULTS.scmType)
-      : (detectedType ?? CONFIG_DEFAULTS.scmType));
+    opts.scmType ?? (interactive ? await ask('SCM (gitlab|github)', fallback) : fallback);
   if (scmType !== 'gitlab' && scmType !== 'github') {
     console.log(
       `note   scm.type '${scmType}' is not a tested path — skills will say so rather ` +
         'than behave as if it were GitLab'
     );
   }
+  return scmType;
+}
 
+async function resolveScmProject(
+  opts: InitOptions,
+  interactive: boolean,
+  remote: Remote,
+  known?: SddConfig
+): Promise<string> {
   let scmProject = opts.scmProject ?? known?.scm.project ?? remote?.project;
   if (!scmProject && interactive) scmProject = await ask('This repo\'s path on the SCM');
   if (!scmProject) {
@@ -171,7 +176,15 @@ async function resolveConfig(
       'cannot detect this repo\'s SCM path (no git `origin` remote) — pass --scm-project'
     );
   }
+  return scmProject;
+}
 
+async function resolveSpecRepo(
+  opts: InitOptions,
+  interactive: boolean,
+  remote: Remote,
+  known?: SddConfig
+): Promise<string> {
   // A URL already in the file beats the derived convention: it is what this
   // project actually uses, and it may deliberately differ from the convention.
   const suggestion = known?.spec_repo.url ?? suggestSpecRepoUrl(remote);
@@ -181,12 +194,36 @@ async function resolveConfig(
   // existing file, or `--yes` opted into the derived convention.
   if (!specRepo && (known !== undefined || opts.yes)) specRepo = suggestion;
   if (!specRepo) {
-    throw new InitError(
-      'no spec repo URL' +
-        (suggestion ? ` — pass --spec-repo (convention suggests ${suggestion})` : ' — pass --spec-repo')
-    );
+    const hint = suggestion
+      ? ` — pass --spec-repo (convention suggests ${suggestion})`
+      : ' — pass --spec-repo';
+    throw new InitError('no spec repo URL' + hint);
   }
+  return specRepo;
+}
 
+async function resolveToken(
+  opts: InitOptions,
+  interactive: boolean,
+  existing?: RepoUserConfig
+): Promise<string | undefined> {
+  // The token is the one answer that never had a home before — it lived only
+  // inside the MCP registration. Blank is a real answer: a local mirror with
+  // auth off has no token, and inventing one would make every probe fail with a
+  // rejection rather than reporting the endpoint as open.
+  if (opts.ragToken !== undefined) return opts.ragToken;
+  if (!interactive) return existing?.token;
+  const hint = existing?.token ? ' [keep existing]' : ' [blank if the endpoint needs none]';
+  const typed = await askSecret(`RAG bearer token${hint}`);
+  return typed === '' ? existing?.token : typed;
+}
+
+async function resolveDeveloper(
+  opts: InitOptions,
+  interactive: boolean,
+  scmProject: string,
+  legacy?: LegacyRag
+): Promise<RepoUserConfig> {
   // Developer half. A migrated `rag:` block seeds the defaults, so a repo moving
   // to the split answers every prompt with what it already had rather than with
   // a generic localhost that would silently repoint it.
@@ -208,30 +245,47 @@ async function resolveConfig(
     ? positiveInt(opts.pollInterval, '--poll-interval')
     : intervalDefault;
 
-  // The token is the one answer that never had a home before — it lived only
-  // inside the MCP registration. Blank is a real answer: a local mirror with
-  // auth off has no token, and inventing one would make every probe fail with a
-  // rejection rather than reporting the endpoint as open.
-  let token = opts.ragToken;
-  if (token === undefined && interactive) {
-    const hint = existing?.token ? ' [keep existing]' : ' [blank if the endpoint needs none]';
-    const typed = await askSecret(`RAG bearer token${hint}`);
-    token = typed === '' ? existing?.token : typed;
-  }
-  if (token === undefined) token = existing?.token;
+  const token = await resolveToken(opts, interactive, existing);
+  let specRepoUrl = opts.specRepoUrl;
+  if (!specRepoUrl) specRepoUrl = existing?.spec_repo_url;
+
+  return {
+    rag_endpoint: endpoint,
+    mcp_server: mcpServer,
+    ...(token !== undefined && token !== '' ? { token } : {}),
+    poll_interval_seconds: pollInterval,
+    ...(specRepoUrl ? { spec_repo_url: specRepoUrl } : {})
+  };
+}
+
+/**
+ * The two halves are resolved together because they are answered together —
+ * one conversation, split by ownership on the way out rather than asked twice.
+ */
+async function resolveConfig(
+  opts: InitOptions,
+  legacy?: LegacyRag,
+  /** The project half already on disk, when there is one. A migration re-renders
+   *  the file, so without this every value it already states would have to be
+   *  supplied again — and a non-interactive run simply fails on the first one it
+   *  cannot derive, which is how migrating a correctly-configured repo ends in
+   *  "no spec repo URL". */
+  known?: SddConfig
+): Promise<Resolved> {
+  const remote = parseRemote(gitRemote(opts.repo));
+  const interactive = !opts.yes && process.stdin.isTTY === true && process.stdout.isTTY === true;
+
+  const scmType = await resolveScmType(opts, interactive, remote, known);
+  const scmProject = await resolveScmProject(opts, interactive, remote, known);
+  const specRepo = await resolveSpecRepo(opts, interactive, remote, known);
+  const developer = await resolveDeveloper(opts, interactive, scmProject, legacy);
 
   return {
     project: {
       scm: { type: scmType, project: scmProject },
       spec_repo: { url: specRepo }
     },
-    developer: {
-      rag_endpoint: endpoint,
-      mcp_server: mcpServer,
-      ...(token !== undefined && token !== '' ? { token } : {}),
-      poll_interval_seconds: pollInterval,
-      ...(opts.specRepoUrl ? { spec_repo_url: opts.specRepoUrl } : existing?.spec_repo_url ? { spec_repo_url: existing.spec_repo_url } : {})
-    }
+    developer
   };
 }
 
@@ -246,6 +300,12 @@ async function resolveConfig(
  * published to no registry at all.
  */
 const SCAFFOLD_VERSION_TOKEN = '__SDD_VERSION__';
+
+const IGNORE_MESSAGES: Record<IgnoreOutcome, string> = {
+  present: 'ok     .sdd/ already gitignored',
+  added: 'wrote  .sdd/ added to .gitignore',
+  'would-add': 'drift  .sdd/ is not gitignored (would be added)'
+};
 
 /** Replace the version token throughout a freshly written scaffold. */
 function stampScaffoldVersion(dest: string, version: string): void {
@@ -292,7 +352,10 @@ function scaffoldSpecRepo(dir: string): number {
   console.log(`  1. edit ${join(dest, 'taxonomy.yml')} — it ships as a prompt, not a default;`);
   console.log('     ingest enforces it, so a generic vocabulary bakes itself into every spec');
   console.log(`  2. git init && git add . && git commit`);
-  console.log('  3. point a source repo at it with `sdd init --spec-repo <url>`');
+  console.log('  3. in GitLab, enable "Pipelines must succeed" (Settings > Merge requests) —');
+  console.log('     GitLab\'s default leaves the validate job advisory: a red pipeline');
+  console.log('     blocks nothing until you flip it');
+  console.log('  4. point a source repo at it with `sdd init --spec-repo <url>`');
   return 0;
 }
 
@@ -327,6 +390,153 @@ function removeClaudeMdBlock(repo: string, check: boolean): number {
   return 0;
 }
 
+interface ConfigOutcome {
+  config: SddConfig;
+  configChanged: boolean;
+  developerChanged: boolean;
+}
+
+function hasLegacyConfigFile(repo: string): boolean {
+  if (!existsSync(join(repo, LEGACY_CONFIG_FILENAME))) return false;
+  console.error(
+    `sdd: found ${LEGACY_CONFIG_FILENAME} but this version reads ${CONFIG_FILENAME} — ` +
+      `run \`git mv ${LEGACY_CONFIG_FILENAME} ${CONFIG_FILENAME}\` first (the contents are unchanged)`
+  );
+  return true;
+}
+
+function dropObsoleteKeys(path: string, check: boolean): void {
+  const before = readFileSync(path, 'utf8');
+  const { text, removed } = stripObsoleteKeys(before);
+  if (removed.length === 0) return;
+  if (check) {
+    console.log(`drift  ${CONFIG_FILENAME} carries obsolete sdd_version (would be dropped)`);
+    return;
+  }
+  writeFileSync(path, text);
+  console.log(`wrote  ${CONFIG_FILENAME} — dropped obsolete ${removed.join(', ')}`);
+}
+
+function readKnownConfig(repo: string): SddConfig | undefined {
+  try {
+    return readConfig(repo);
+  } catch {
+    // Half-written or unreadable: fall through and resolve from scratch, which
+    // is the only thing left to do and reports its own errors.
+    return undefined;
+  }
+}
+
+async function verifyExistingConfig(repo: string, opts: InitOptions): Promise<ConfigOutcome> {
+  // A committed file that someone may have hand-edited: read it, do not
+  // rewrite it. Re-running init is a verify pass, not a reset.
+  const config = readConfig(repo);
+  console.log(`ok     ${CONFIG_FILENAME} present (use --force to rewrite it)`);
+  // The project half is settled, but this machine may never have been set
+  // up for this repo — a fresh clone, or a second developer.
+  if (readRepoUserConfig(config.scm.project) !== undefined) {
+    console.log(`ok     developer config present for ${config.scm.project}`);
+    return { config, configChanged: false, developerChanged: false };
+  }
+  const resolved = await resolveConfig({ ...opts, repo });
+  if (!opts.check) {
+    const written = writeRepoUserConfig(config.scm.project, resolved.developer);
+    console.log(`wrote  ${written} (repos.${config.scm.project})`);
+  } else {
+    console.log(`drift  no developer config for ${config.scm.project} (would be written)`);
+  }
+  return { config, configChanged: false, developerChanged: true };
+}
+
+async function writeConfig(
+  repo: string,
+  opts: InitOptions,
+  legacy?: LegacyRag,
+  known?: SddConfig
+): Promise<ConfigOutcome> {
+  const path = configPath(repo);
+  const exists = existsSync(path);
+  const migrating = isMigrating(legacy);
+  if (migrating) {
+    console.log(
+      `note   ${CONFIG_FILENAME} still carries a \`rag:\` block — moving it to your ` +
+        'developer config, where it is not committed'
+    );
+  }
+  const resolved = await resolveConfig({ ...opts, repo }, legacy, known);
+  // Stamp the CLI that wrote this, so doctor can catch a developer running
+  // a different version from the one the index and CI are pinned to.
+  const config = resolved.project;
+  const rendered = renderConfig(config);
+  const configChanged = !exists || readFileSync(path, 'utf8') !== rendered;
+  if (configChanged && !opts.check) writeFileSync(path, rendered);
+  const verb = opts.check ? 'drift ' : 'wrote ';
+  const note = migrating ? ' (rag: block removed — it is developer state)' : '';
+  console.log(
+    configChanged ? `${verb} ${CONFIG_FILENAME}${note}` : `ok     ${CONFIG_FILENAME} already current`
+  );
+  if (!opts.check) {
+    const written = writeRepoUserConfig(config.scm.project, resolved.developer);
+    console.log(
+      `wrote  ${written} (repos.${config.scm.project}` +
+        (resolved.developer.token ? ', token stored 0600)' : ', no token)')
+    );
+  } else {
+    console.log(`drift  developer config for ${config.scm.project} (would be written)`);
+  }
+  return { config, configChanged, developerChanged: true };
+}
+
+function isMigrating(legacy?: LegacyRag): boolean {
+  return legacy !== undefined && Object.keys(legacy).length > 0;
+}
+
+async function settleConfig(
+  repo: string,
+  opts: InitOptions,
+  legacy?: LegacyRag,
+  known?: SddConfig
+): Promise<ConfigOutcome | undefined> {
+  const keep = existsSync(configPath(repo)) && !opts.force && !isMigrating(legacy);
+  try {
+    return keep
+      ? await verifyExistingConfig(repo, opts)
+      : await writeConfig(repo, opts, legacy, known);
+  } catch (e) {
+    if (e instanceof InitError || e instanceof ConfigError) {
+      console.error(`sdd: ${e.message}`);
+      return undefined;
+    }
+    throw e;
+  }
+}
+
+function generateOrReport(
+  repo: string,
+  config: SddConfig,
+  opts: InitOptions
+): ReturnType<typeof generateAgentFiles> | undefined {
+  try {
+    return generateAgentFiles(repo, config, { check: opts.check, claudeMd: opts.claudeMd });
+  } catch (e) {
+    if (e instanceof ClaudeMdError) {
+      console.error(`FAIL   CLAUDE.md: ${e.message}`);
+      console.error('       fix the markers by hand; sdd will not guess where the block ends');
+      return undefined;
+    }
+    throw e;
+  }
+}
+
+function reportVerdict(check: boolean, drifted: boolean): number {
+  if (!check) {
+    console.log('\nverdict: configured — run `sdd doctor` to prove the chain works');
+    return 0;
+  }
+  console.log(drifted ? '\nverdict: out of date — run `sdd init`' : '\nverdict: up to date');
+  return drifted ? 1 : 0;
+}
+
 export async function init(opts: InitOptions): Promise<number> {
   if (opts.scaffold !== undefined) return scaffoldSpecRepo(opts.scaffold);
 
@@ -337,9 +547,6 @@ export async function init(opts: InitOptions): Promise<number> {
   }
   if (opts.remove) return removeClaudeMdBlock(repo, opts.check);
 
-  let config: SddConfig;
-  let configChanged = false;
-  let developerChanged = false;
   const path = configPath(repo);
   const exists = existsSync(path);
 
@@ -347,136 +554,37 @@ export async function init(opts: InitOptions): Promise<number> {
   // the branch below, and init would answer its own questions from defaults —
   // writing a second config alongside the real one and pointing the repo at an
   // endpoint nobody chose. Refuse and name the rename instead.
-  if (!exists && existsSync(join(repo, LEGACY_CONFIG_FILENAME))) {
-    console.error(
-      `sdd: found ${LEGACY_CONFIG_FILENAME} but this version reads ${CONFIG_FILENAME} — ` +
-        `run \`git mv ${LEGACY_CONFIG_FILENAME} ${CONFIG_FILENAME}\` first (the contents are unchanged)`
-    );
-    return 2;
-  }
+  if (!exists && hasLegacyConfigFile(repo)) return 2;
 
   // A pre-0.4.0 `rag:` block still in the committed file. Its values are right,
   // they are simply in the file that gets mirrored publicly — so this is a
   // migration, not a fault. Seeding the prompts from it is what keeps a repo
   // from being silently repointed at the localhost default during the move.
   const legacy = exists ? legacyRagBlock(readFileSync(path, 'utf8')) : undefined;
-  const migrating = legacy !== undefined && Object.keys(legacy).length > 0;
   // `sdd_version:` was dropped in 0.6.0. A key nothing reads is exactly the
   // decoration its removal was about, and a reader cannot tell a dead key from
   // a live one — so init strips it. `sdd update` deliberately does not: writing
   // to this committed file is init's business, and keeping that boundary is why
   // the key could be removed at all.
-  if (exists && !opts.check) {
-    const before = readFileSync(path, 'utf8');
-    const { text, removed } = stripObsoleteKeys(before);
-    if (removed.length > 0) {
-      writeFileSync(path, text);
-      console.log(`wrote  ${CONFIG_FILENAME} — dropped obsolete ${removed.join(', ')}`);
-    }
-  } else if (exists && opts.check && stripObsoleteKeys(readFileSync(path, 'utf8')).removed.length > 0) {
-    console.log(`drift  ${CONFIG_FILENAME} carries obsolete sdd_version (would be dropped)`);
-  }
+  if (exists) dropObsoleteKeys(path, opts.check);
   // What the file already states. A migration must not re-derive these: the
   // committed values ARE the answer, and re-asking turns a mechanical rewrite
   // into an interrogation that no scripted run can survive.
-  let known: SddConfig | undefined;
-  if (exists) {
-    try {
-      known = readConfig(repo);
-    } catch {
-      // Half-written or unreadable: fall through and resolve from scratch, which
-      // is the only thing left to do and reports its own errors.
-    }
-  }
+  const known = exists ? readKnownConfig(repo) : undefined;
 
-  try {
-    if (exists && !opts.force && !migrating) {
-      // A committed file that someone may have hand-edited: read it, do not
-      // rewrite it. Re-running init is a verify pass, not a reset.
-      config = readConfig(repo);
-      console.log(`ok     ${CONFIG_FILENAME} present (use --force to rewrite it)`);
-      // The project half is settled, but this machine may never have been set
-      // up for this repo — a fresh clone, or a second developer.
-      if (readRepoUserConfig(config.scm.project) === undefined) {
-        const resolved = await resolveConfig({ ...opts, repo });
-        if (!opts.check) {
-          const written = writeRepoUserConfig(config.scm.project, resolved.developer);
-          console.log(`wrote  ${written} (repos.${config.scm.project})`);
-        } else {
-          console.log(`drift  no developer config for ${config.scm.project} (would be written)`);
-        }
-        developerChanged = true;
-      } else {
-        console.log(`ok     developer config present for ${config.scm.project}`);
-      }
-    } else {
-      if (migrating) {
-        console.log(
-          `note   ${CONFIG_FILENAME} still carries a \`rag:\` block — moving it to your ` +
-            'developer config, where it is not committed'
-        );
-      }
-      const resolved = await resolveConfig({ ...opts, repo }, legacy, known);
-      // Stamp the CLI that wrote this, so doctor can catch a developer running
-      // a different version from the one the index and CI are pinned to.
-      config = resolved.project;
-      const rendered = renderConfig(config);
-      configChanged = !exists || readFileSync(path, 'utf8') !== rendered;
-      if (configChanged && !opts.check) writeFileSync(path, rendered);
-      console.log(
-        configChanged
-          ? `${opts.check ? 'drift ' : 'wrote '} ${CONFIG_FILENAME}` +
-              (migrating ? ' (rag: block removed — it is developer state)' : '')
-          : `ok     ${CONFIG_FILENAME} already current`
-      );
-      if (!opts.check) {
-        const written = writeRepoUserConfig(config.scm.project, resolved.developer);
-        console.log(
-          `wrote  ${written} (repos.${config.scm.project}` +
-            (resolved.developer.token ? ', token stored 0600)' : ', no token)')
-        );
-      } else {
-        console.log(`drift  developer config for ${config.scm.project} (would be written)`);
-      }
-      developerChanged = true;
-    }
-  } catch (e) {
-    if (e instanceof InitError || e instanceof ConfigError) {
-      console.error(`sdd: ${e.message}`);
-      return 2;
-    }
-    throw e;
-  }
+  const outcome = await settleConfig(repo, opts, legacy, known);
+  if (outcome === undefined) return 2;
+  const { config, configChanged, developerChanged } = outcome;
 
   const ignore = ensureSddIgnored(repo, opts.check);
-  console.log(
-    ignore === 'present'
-      ? 'ok     .sdd/ already gitignored'
-      : ignore === 'added'
-        ? 'wrote  .sdd/ added to .gitignore'
-        : 'drift  .sdd/ is not gitignored (would be added)'
-  );
+  console.log(IGNORE_MESSAGES[ignore]);
 
-  let generated;
-  try {
-    generated = generateAgentFiles(repo, config, { check: opts.check, claudeMd: opts.claudeMd });
-  } catch (e) {
-    if (e instanceof ClaudeMdError) {
-      console.error(`FAIL   CLAUDE.md: ${e.message}`);
-      console.error('       fix the markers by hand; sdd will not guess where the block ends');
-      return 2;
-    }
-    throw e;
-  }
+  const generated = generateOrReport(repo, config, opts);
+  if (generated === undefined) return 2;
   for (const line of generated.messages) console.log(line);
 
   const drifted = configChanged || developerChanged || ignore === 'would-add' || generated.changed;
-  if (opts.check) {
-    console.log(drifted ? '\nverdict: out of date — run `sdd init`' : '\nverdict: up to date');
-    return drifted ? 1 : 0;
-  }
-  console.log('\nverdict: configured — run `sdd doctor` to prove the chain works');
-  return 0;
+  return reportVerdict(opts.check, drifted);
 }
 
 /** Exposed so `sdd doctor` can report a malformed block without duplicating the

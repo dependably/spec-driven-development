@@ -193,10 +193,14 @@ For each chosen candidate:
    be removed later, and the spec must not read its origin story as current
    state), and run an adversarial verification pass over the diff (quote
    fidelity against raw artefacts, current-state truth, no contradiction with
-   surrounding text). The MR description lists every draft, its evidence, and
-   its reconstructability verdict — and corrects any wrong verdict a previous
-   wave's MR put on the record, by name. A human accepts, edits, or rejects
-   each one.
+   surrounding text). Then run `sdd validate . --strict` on the spec-repo
+   working clone and resolve every error and warning the MR introduces —
+   oversized sections, prose mentions with no declared edge, stale
+   `## Relationships` blocks — before opening it. CI runs the same command on
+   the MR; catching it here keeps review about content rather than format. The
+   MR description lists every draft, its evidence, and its reconstructability
+   verdict — and corrects any wrong verdict a previous wave's MR put on the
+   record, by name. A human accepts, edits, or rejects each one.
 
 ## Mode 3 — coverage gaps
 

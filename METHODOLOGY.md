@@ -161,8 +161,9 @@ token — renders the skills, adds the `CLAUDE.md` block, gitignores `.sdd/`, an
 can scaffold a new spec repo. `sdd doctor` reports each check as PASS / FAIL /
 NO SIGNAL and distinguishes failures that manual setup silently merges:
 unreachable vs. 401, an endpoint that answers but holds no index, an MCP whose
-URL disagrees with your endpoint, and an MCP whose *token* disagrees with the
-stored one.
+URL disagrees with your endpoint, an MCP whose *token* disagrees with the
+stored one, and an index built from a different repository's revision than the
+spec repo `.sddconfig` names.
 
 Neither collects, stores, or repairs **SCM** credentials. They report absence
 and point at `claude mcp`; the SCM is the user's relationship, not this
@@ -247,6 +248,9 @@ mirror — and nothing else in the system would notice.
 - Used on first setup, after a schema/embedding-model change, or when
   `sdd-housekeeping` reports drift severe enough that incremental repair isn't
   trustworthy.
+- Serves exactly one project's corpus per stack — a second project gets a second
+  stack (own ports, volumes, compose project name, MCP server name), never a
+  shared endpoint.
 
 **Don'ts**
 - Does not run automatically/daily — full rebuilds are explicit,
@@ -448,7 +452,10 @@ Every check here runs spec → code. Nothing in this list runs code → spec, so
 can report that a spec is stale but never that one is *missing*. That gap is
 filled at a different layer: `taxonomy.yml` is the team's own list of subsystems
 worth naming, so `sdd validate` reports terms with no spec at all — turning
-"what should we write next" into a report rather than a vibe.
+"what should we write next" into a report rather than a vibe. Corpus-level
+informational findings — the taxonomy-coverage checklist — are a third tier:
+`sdd validate` prints them as `info` and `--strict` never promotes them, because
+they describe the corpus's ambitions, not a defect any MR introduced.
 
 Each is reported as a distinct, named finding — "alignment" is a report
 category, not a single boolean.

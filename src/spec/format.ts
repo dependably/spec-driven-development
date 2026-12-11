@@ -15,6 +15,7 @@
 import { parse as parseYaml } from 'yaml';
 
 import { MarkerError, findMarkedBlock } from '../markers.js';
+import { collapseTrailing, trimTrailing } from '../text.js';
 
 export const EDGE_TYPES: Record<string, string> = {
   supersedes: 'SUPERSEDES',
@@ -109,7 +110,7 @@ export function retrievableBody(body: string): string {
     return body;
   }
   if (!span) return body;
-  return (body.slice(0, span.start).replace(/\n+$/, '\n') + body.slice(span.end)).trim();
+  return (collapseTrailing(body.slice(0, span.start), '\n') + body.slice(span.end)).trim();
 }
 
 /**
@@ -176,27 +177,63 @@ function asString(v: unknown): string {
   return v === undefined || v === null ? '' : String(v);
 }
 
-/**
- * Controlled vocabulary for `components:`, from taxonomy.yml at the repo root.
- *
- * Groups are presentational; membership is flat. A term absent here is a
- * rejected spec, not a new tag — that is the whole point of the file.
- */
-export function loadTaxonomy(text: string): Set<string> {
-  const doc = parseYaml(text) ?? {};
-  if (typeof doc !== 'object' || Array.isArray(doc)) {
-    fail('taxonomy.yml is not a mapping of group -> [terms]');
-  }
+/** The controlled vocabulary, split by readiness. */
+export interface Taxonomy {
+  /** Valid `components:` values. */
+  terms: Set<string>;
+  /** Reserved under the `pending:` group: named ahead of any spec, excluded
+   *  from the coverage checklist, and not yet valid as a `components:` value. */
+  pending: Set<string>;
+}
+
+/** The one group name that is not vocabulary. */
+const PENDING_GROUP = 'pending';
+
+function describeGroup(group: unknown): string {
+  return typeof group === 'object' ? 'a nested mapping' : typeof group;
+}
+
+function collectTerms(doc: Record<string, unknown>): Taxonomy {
   const terms = new Set<string>();
-  for (const [name, group] of Object.entries(doc as Record<string, unknown>)) {
+  const pending = new Set<string>();
+  for (const [name, group] of Object.entries(doc)) {
     if (group === null || group === undefined) continue;
     // A group written as a nested mapping instead of a list used to reach the
     // `for...of` below and throw a raw TypeError with a stack — an editing
     // mistake in a YAML file, reported as if the tool had broken.
     if (!Array.isArray(group)) {
-      fail(`taxonomy.yml: group '${name}' must be a list of terms, not ${typeof group === 'object' ? 'a nested mapping' : typeof group}`);
+      fail(`taxonomy.yml: group '${name}' must be a list of terms, not ${describeGroup(group)}`);
     }
-    for (const t of group) terms.add(String(t));
+    const into = name === PENDING_GROUP ? pending : terms;
+    for (const t of group) into.add(String(t));
+  }
+  return { terms, pending };
+}
+
+/**
+ * Controlled vocabulary for `components:`, from taxonomy.yml at the repo root.
+ *
+ * Groups are presentational; membership is flat. A term absent here is a
+ * rejected spec, not a new tag — that is the whole point of the file.
+ *
+ * With one reserved exception: `pending:` is where a team parks vocabulary it
+ * has named but not yet specced. Those terms are deliberately *not* usable —
+ * they exist so that naming a subsystem ahead of its first spec does not have to
+ * mean either inventing a term twice or leaving the coverage checklist
+ * permanently red over work nobody has started.
+ */
+export function loadTaxonomy(text: string): Taxonomy {
+  const doc = parseYaml(text) ?? {};
+  if (typeof doc !== 'object' || Array.isArray(doc)) {
+    fail('taxonomy.yml is not a mapping of group -> [terms]');
+  }
+  const { terms, pending } = collectTerms(doc as Record<string, unknown>);
+  // A term in both places has no answer to "is this usable?" — and whichever way
+  // the reader guesses, the file says the other. Refuse rather than pick.
+  for (const t of pending) {
+    if (terms.has(t)) {
+      fail(`taxonomy.yml: '${t}' is listed both as a live term and under pending: — pick one`);
+    }
   }
   if (terms.size === 0) {
     // A freshly scaffolded repo ships this file fully commented out, on purpose:
@@ -204,12 +241,22 @@ export function loadTaxonomy(text: string): Set<string> {
     // would get baked into the `components:` of every spec written before anyone
     // noticed it was wrong. Failing here is the forcing function — so the message
     // has to name the next action, not just the symptom.
+    //
+    // Pending terms do not rescue an empty file: nothing can be tagged with one,
+    // so a repo holding only pending terms has exactly as much vocabulary as an
+    // empty one. Said out loud, because a file with visible terms in it that
+    // still reports "defines no terms" otherwise reads as a bug.
+    const placeholders =
+      pending.size > 0
+        ? ` (the ${pending.size} pending: term(s) are placeholders, not yet usable)`
+        : '';
     fail(
       'taxonomy.yml defines no terms — uncomment and replace the example terms ' +
-        'with this project\'s own vocabulary before writing the first spec'
+        'with this project\'s own vocabulary before writing the first spec' +
+        placeholders
     );
   }
-  return terms;
+  return { terms, pending };
 }
 
 /**
@@ -227,16 +274,10 @@ export function splitSourceRef(ref: string): [string, string | null] {
   return [ref.slice(0, i), ref.slice(i + 1)];
 }
 
-/**
- * @param relPath  path of the spec relative to specs/, e.g. `adr/ADR-foo.md`
- */
-export function parseSpec(text: string, relPath: string, taxonomy: Set<string>): Spec {
-  const m = FRONTMATTER_RE.exec(text);
-  if (!m) fail('no YAML frontmatter');
-
+function parseFrontmatter(raw: string): Record<string, unknown> {
   let meta: unknown;
   try {
-    meta = parseYaml(m[1]);
+    meta = parseYaml(raw);
   } catch (e) {
     // Almost always an unquoted value containing a colon. Report it as a named
     // finding next to every other malformed spec, not as a stack trace.
@@ -246,26 +287,34 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) {
     fail('frontmatter is not a mapping');
   }
-  const meta_ = meta as Record<string, unknown>;
+  return meta as Record<string, unknown>;
+}
 
-  for (const field of ['id', 'title', 'kind', 'status']) {
-    if (!meta_[field]) fail(`missing required frontmatter field '${field}'`);
-  }
-
-  const specId = String(meta_.id);
-  const kind = String(meta_.kind);
+function parseKind(meta: Record<string, unknown>): string {
+  const kind = String(meta.kind);
   if (!(kind in KIND_DIRS)) {
     fail(`unknown kind '${kind}'; valid: ${Object.keys(KIND_DIRS).sort().join(', ')}`);
   }
-  const status = String(meta_.status);
+  return kind;
+}
+
+function parseStatus(meta: Record<string, unknown>): string {
+  const status = String(meta.status);
   if (!STATUSES.has(status)) {
     fail(`unknown status '${status}'; valid: ${[...STATUSES].sort().join(', ')}`);
   }
-  const decided = asString(meta_.decided);
+  return status;
+}
+
+function parseDecided(meta: Record<string, unknown>, kind: string): string {
+  const decided = asString(meta.decided);
   if (kind === 'adr' && !DATE_RE.test(decided)) {
     fail('kind: adr requires decided: YYYY-MM-DD');
   }
+  return decided;
+}
 
+function checkLayout(relPath: string, kind: string, specId: string): void {
   // Layout checks. Both catch the same error — a spec copied as a starting
   // point and only half re-edited — which is otherwise invisible until someone
   // retrieves the wrong document.
@@ -278,12 +327,17 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
   if (!stem.startsWith(specId)) {
     fail(`filename '${stem}' does not start with id '${specId}'`);
   }
+}
 
-  const provenance = asString(meta_.provenance) || 'authored';
+function parseProvenance(
+  meta: Record<string, unknown>,
+  status: string
+): { provenance: string; evidence: string[] } {
+  const provenance = asString(meta.provenance) || 'authored';
   if (!PROVENANCES.has(provenance)) {
     fail(`unknown provenance '${provenance}'; valid: ${[...PROVENANCES].sort().join(', ')}`);
   }
-  const evidence = ((meta_.evidence as unknown[]) ?? []).map(String);
+  const evidence = ((meta.evidence as unknown[]) ?? []).map(String);
   if (provenance === 'reconstructed') {
     // A reconstruction with no citations is indistinguishable from invention,
     // which is the one thing backfill must never put in the corpus.
@@ -299,36 +353,56 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
   } else if (evidence.length > 0) {
     fail('evidence: is only valid on provenance: reconstructed');
   }
+  return { provenance, evidence };
+}
 
+function parseReviewedAt(meta: Record<string, unknown>): string {
   // `reviewed_at` is the drift baseline. It must be a date the author set
   // deliberately, never the spec file's git mtime: a repo-wide cosmetic commit
   // would otherwise reset every spec's clock at once and silently disarm the
   // whole drift audit.
-  const reviewedAt = asString(meta_.reviewed_at);
+  const reviewedAt = asString(meta.reviewed_at);
   if (reviewedAt && !DATE_RE.test(reviewedAt)) {
     fail(`reviewed_at must be YYYY-MM-DD, got '${reviewedAt}'`);
   }
+  return reviewedAt;
+}
 
-  const components = (meta_.components as unknown[]) ?? [];
+function parseComponents(meta: Record<string, unknown>, taxonomy: Taxonomy): string[] {
+  const components = (meta.components as unknown[]) ?? [];
   if (!Array.isArray(components) || components.length === 0) {
     fail('components: must list at least one taxonomy term');
   }
-  const unknown = components.map(String).filter((c) => !taxonomy.has(c));
-  if (unknown.length > 0) {
-    fail(`components not in taxonomy.yml: ${JSON.stringify(unknown)}`);
+  const names = components.map(String);
+  // Pending first, so a term the file *does* contain gets the message that names
+  // the next action rather than the generic one that says it does not exist.
+  const pendingUsed = names.filter((c) => taxonomy.pending.has(c));
+  if (pendingUsed.length > 0) {
+    fail(
+      `components lists pending taxonomy term(s): ${JSON.stringify(pendingUsed)} — ` +
+        'move them out of pending: in taxonomy.yml first'
+    );
   }
+  const unknown = names.filter((c) => !taxonomy.terms.has(c));
+  if (unknown.length > 0) fail(`components not in taxonomy.yml: ${JSON.stringify(unknown)}`);
+  return names;
+}
 
-  const workItemType = asString(meta_.work_item_type);
+function parseWorkItemType(meta: Record<string, unknown>, kind: string): string {
+  const workItemType = asString(meta.work_item_type);
   if (kind === 'work-item') {
     if (!WORK_ITEM_TYPES.has(workItemType)) {
       fail(`kind: work-item requires work_item_type in ${[...WORK_ITEM_TYPES].sort().join(', ')}`);
     }
-    if (!meta_.issue) fail('kind: work-item requires an issue: URL');
+    if (!meta.issue) fail('kind: work-item requires an issue: URL');
   } else if (workItemType) {
     fail(`work_item_type is only valid on kind: work-item (kind: ${kind})`);
   }
+  return workItemType;
+}
 
-  const sourceRefs = ((meta_.source_refs as unknown[]) ?? []).map(String);
+function parseSourceRefs(meta: Record<string, unknown>): string[] {
+  const sourceRefs = ((meta.source_refs as unknown[]) ?? []).map(String);
   for (const ref of sourceRefs) {
     const [refPath, symbol] = splitSourceRef(ref);
     if (!refPath) fail(`source_refs entry has no path: '${ref}'`);
@@ -336,14 +410,17 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
       fail(`source_refs entry has an empty symbol anchor: '${ref}'`);
     }
   }
+  return sourceRefs;
+}
 
+function parseEnforcedBy(meta: Record<string, unknown>, kind: string): string[] {
   // `enforced_by` names the gates that make an invariant binding. CONVENTIONS
   // §4 already says "a rule with no enforcement mechanism is an aspiration",
   // but in prose only — nothing could report an invariant with no gate, or a
   // gate deleted while the spec still claims it. Naming them in frontmatter
   // turns both into a grep, the same trick the `path#Symbol` anchor plays.
-  const enforcedBy = ((meta_.enforced_by as unknown[]) ?? []).map(String);
-  if (!Array.isArray(meta_.enforced_by ?? [])) fail('enforced_by: must be a list');
+  const enforcedBy = ((meta.enforced_by as unknown[]) ?? []).map(String);
+  if (!Array.isArray(meta.enforced_by ?? [])) fail('enforced_by: must be a list');
   for (const gate of enforcedBy) {
     if (!gate.trim()) fail('enforced_by entry is empty');
   }
@@ -352,8 +429,11 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
     // the standing spec it amends, which is where anyone would look for it.
     fail('enforced_by is only valid on standing specs — record it on the spec it amends');
   }
+  return enforcedBy;
+}
 
-  const rawCorrections = (meta_.corrections as unknown[]) ?? [];
+function parseCorrections(meta: Record<string, unknown>): string[] {
+  const rawCorrections = (meta.corrections as unknown[]) ?? [];
   if (!Array.isArray(rawCorrections)) fail('corrections: must be a list');
   const corrections: string[] = [];
   for (const entry of rawCorrections) {
@@ -369,8 +449,11 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
     }
     corrections.push(`${String(e.date)}: ${String(e.what)}`);
   }
+  return corrections;
+}
 
-  const edges = (meta_.edges as Record<string, unknown[]>) ?? {};
+function parseEdges(meta: Record<string, unknown>, kind: string): Record<string, string[]> {
+  const edges = (meta.edges as Record<string, unknown[]>) ?? {};
   // The two kebab-case keys were renamed in 0.7.0 so the whole envelope reads
   // in one style (`source_refs`, `enforced_by`, `work_item_type` were already
   // snake_case). The old spelling is *refused by name* rather than quietly
@@ -403,10 +486,12 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
 
   const outEdges: Record<string, string[]> = {};
   for (const k of Object.keys(EDGE_TYPES)) {
-    outEdges[k] = ((edges[k] as unknown[]) ?? []).map(String);
+    outEdges[k] = (edges[k] ?? []).map(String);
   }
+  return outEdges;
+}
 
-  const body = m[2].trim();
+function checkRelatedMarkers(body: string): void {
   // The generated block is machine-owned, so its boundary has to be unambiguous
   // before anything downstream trusts it. A half-marker means a hand edit or a
   // bad merge: repairing it would silently destroy someone's text, and guessing
@@ -424,24 +509,53 @@ export function parseSpec(text: string, relPath: string, taxonomy: Set<string>):
     }
     throw e;
   }
+}
+
+/**
+ * @param relPath  path of the spec relative to specs/, e.g. `adr/ADR-foo.md`
+ */
+export function parseSpec(text: string, relPath: string, taxonomy: Taxonomy): Spec {
+  const m = FRONTMATTER_RE.exec(text);
+  if (!m) fail('no YAML frontmatter');
+
+  const meta = parseFrontmatter(m[1]);
+  for (const field of ['id', 'title', 'kind', 'status']) {
+    if (!meta[field]) fail(`missing required frontmatter field '${field}'`);
+  }
+
+  const specId = String(meta.id);
+  const kind = parseKind(meta);
+  const status = parseStatus(meta);
+  const decided = parseDecided(meta, kind);
+  checkLayout(relPath, kind, specId);
+  const { provenance, evidence } = parseProvenance(meta, status);
+  const reviewedAt = parseReviewedAt(meta);
+  const components = parseComponents(meta, taxonomy);
+  const workItemType = parseWorkItemType(meta, kind);
+  const sourceRefs = parseSourceRefs(meta);
+  const enforcedBy = parseEnforcedBy(meta, kind);
+  const corrections = parseCorrections(meta);
+  const edges = parseEdges(meta, kind);
+  const body = m[2].trim();
+  checkRelatedMarkers(body);
 
   return {
     id: specId,
-    title: String(meta_.title),
+    title: String(meta.title),
     kind,
     status,
     decided,
     reviewed_at: reviewedAt,
     provenance,
     evidence,
-    components: components.map(String),
+    components,
     work_item_type: workItemType,
-    issue: asString(meta_.issue),
-    mr: asString(meta_.mr),
+    issue: asString(meta.issue),
+    mr: asString(meta.mr),
     source_refs: sourceRefs,
     enforced_by: enforcedBy,
     corrections,
-    edges: outEdges,
+    edges,
     body
   };
 }
@@ -616,6 +730,28 @@ function maskFences(text: string): string {
     .join('\n');
 }
 
+/** Length of the run of backticks starting at `at`. */
+function backtickRun(text: string, at: number): number {
+  let n = 0;
+  while (text[at + n] === '`') n++;
+  return n;
+}
+
+/** Start of the next run of exactly `n` backticks from `from` on, or -1. */
+function closingRun(text: string, from: number, n: number): number {
+  let j = from;
+  while (j < text.length) {
+    if (text[j] === '`') {
+      const k = backtickRun(text, j);
+      if (k === n) return j;
+      j += k;
+    } else {
+      j++;
+    }
+  }
+  return -1;
+}
+
 /** Inline code spans: a run of N backticks closes on the next run of exactly N. */
 function maskInlineCode(text: string): string {
   const out = [...text];
@@ -625,23 +761,8 @@ function maskInlineCode(text: string): string {
       i++;
       continue;
     }
-    let n = 0;
-    while (text[i + n] === '`') n++;
-    let j = i + n;
-    let close = -1;
-    while (j < text.length) {
-      if (text[j] !== '`') {
-        j++;
-        continue;
-      }
-      let k = 0;
-      while (text[j + k] === '`') k++;
-      if (k === n) {
-        close = j;
-        break;
-      }
-      j += k;
-    }
+    const n = backtickRun(text, i);
+    const close = closingRun(text, i + n, n);
     if (close === -1) {
       i += n;
       continue;
@@ -661,7 +782,7 @@ function maskInlineCode(text: string): string {
  */
 function maskLinkTargets(text: string): string {
   const out = [...text];
-  for (const re of [/\]\([^)]*\)/g, /^[ \t]*\[[^\]]+\]:[ \t]*\S+/gm, /<[^>\s]+>/g, /\b\w+:\/\/\S+/g]) {
+  for (const re of [/\]\([^)]*\)/g, /^[ \t]*\[[^\]]+\]:[ \t]*\S+/gm, /<[^<>\s]+>/g, /\b\w+:\/\/\S+/g]) {
     for (const m of text.matchAll(re)) {
       for (let p = m.index; p < m.index + m[0].length; p++) if (out[p] !== '\n') out[p] = ' ';
     }
@@ -707,7 +828,7 @@ export function specMentions(
     const after = text.slice(m.index + m[0].length);
     // `ADR-foo.md` is a path; `see ADR-foo.` is a sentence.
     if (/^\.[A-Za-z0-9]{1,4}\b/.test(after) || after.startsWith('/')) continue;
-    const id = resolveMention(m[0].replace(/-+$/, ''), opts.known);
+    const id = resolveMention(trimTrailing(m[0], '-'), opts.known);
     if (!seen.has(id)) {
       seen.set(id, text.slice(0, m.index).split('\n').length);
     }

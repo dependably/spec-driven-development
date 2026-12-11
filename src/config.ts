@@ -22,6 +22,8 @@ import { join } from 'node:path';
 
 import { parse as parseYaml } from 'yaml';
 
+import { collapseTrailing } from './text.js';
+
 export const CONFIG_FILENAME = '.sddconfig';
 
 export interface SddConfig {
@@ -223,6 +225,6 @@ export function stripObsoleteKeys(text: string): { text: string; removed: string
     removed.push('sdd_version');
   }
   // A trailing run of blank lines left by the removal.
-  out = out.replace(/\n{3,}$/, '\n');
+  out = collapseTrailing(out, '\n', 3);
   return { text: out, removed };
 }

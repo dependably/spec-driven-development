@@ -101,8 +101,16 @@ worse than one left visible.
     binding. Report the spec, the missing gate, and the invariant it was cited
     against — a renamed gate needs a one-line spec fix, a deleted one is an
     invariant that is now unenforced and needs a decision.
+11. **Empty spec kind** — count specs per kind and compare against the volume of
+    merged history (`glab`/`gh` MR count, or `git log --merges --oneline | wc -l`).
+    A kind with zero specs against a long merged history — "0 design, 0
+    work-item specs against 254 merged MRs" — is a blind spot worth a second
+    look, not an error: nothing else in the toolchain will ever flag an empty
+    `specs/design/` or `specs/work-items/`. Frame it as a prompt (candidate for
+    an `sdd-backfill` survey), never as a defect — a young or deliberately
+    ADR-only corpus is a legitimate state.
 
-Checks 6, 7, 8 and 10 read the source repo — `git log`, `git show --stat`, and
+Checks 6, 7, 8, 10 and 11 read the source repo — `git log`, `git show --stat`, and
 grep over named files. Read-only, never an index write, never a corpus scan
 feeding anything back into RAG. The source corpus stays out of RAG by design.
 

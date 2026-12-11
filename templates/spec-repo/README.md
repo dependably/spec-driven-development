@@ -58,7 +58,8 @@ prevent.
    CI runs the same command on every MR. Catching it here means the error is
    named to the line on your own branch instead of taking the corpus offline.
 6. Branch `feat|fix|chore/<slug>`, open an MR. Same convention as the source
-   repo; `main` is protected.
+   repo; `main` is protected — and make the pipeline blocking too (GitLab:
+   **Pipelines must succeed**), or the validate job is advisory only.
 
 For work-item specs this is automated: the `sdd-spec-advisor` skill drafts,
 iterates, and writes back at issue close.

@@ -85,9 +85,30 @@ test('a supersedes target still active is an error — both ends or neither', ()
   assert.ok(has(r.errors, /ADR-old: superseded by ADR-new, but status is 'active'/));
 });
 
-test('a taxonomy term no spec claims is a warning', () => {
+test('a taxonomy term no spec claims is informational, not a warning', () => {
+  // It names work nobody has started, which no MR introduced and no MR can be
+  // asked to clear — so `--strict` must not be able to fail on it.
   const r = run([{ id: 'ADR-a' }], 'area:\n  - storage\n  - orphaned\n');
-  assert.ok(has(r.warnings, /taxonomy term\(s\) have no spec at all: orphaned/));
+  assert.ok(has(r.info, /taxonomy term\(s\) have no spec at all: orphaned/));
+  assert.ok(!has(r.warnings, /have no spec at all/), r.warnings.join('\n'));
+});
+
+test('a pending: term is left out of the coverage line', () => {
+  const r = run([{ id: 'ADR-a' }], 'area:\n  - storage\npending:\n  - billing\n');
+  assert.ok(!has(r.info, /billing/), r.info.join('\n'));
+  assert.ok(!has(r.warnings, /billing/), r.warnings.join('\n'));
+});
+
+test('a spec tagging a pending: term is an error naming the fix', () => {
+  const r = run(
+    [{ id: 'ADR-a' }, { id: 'ADR-b', raw: [
+      '---', 'id: ADR-b', 'title: "B"', 'kind: adr', 'status: active',
+      'decided: 2026-01-01', 'reviewed_at: 2026-01-01', 'components: [billing]',
+      'source_refs: [src/a.cs]', '---', '', '## Context', '', 'x'
+    ].join('\n') + '\n' }],
+    'area:\n  - storage\npending:\n  - billing\n'
+  );
+  assert.ok(has(r.errors, /move them out of pending:/), r.errors.join('\n'));
 });
 
 // --- the short-circuit -------------------------------------------------------
@@ -101,6 +122,13 @@ test('one unparseable spec skips cross-spec checks instead of blaming its referr
   // The whole point: ADR-broken is absent from `known`, so a naive
   // implementation reports every mention of it as a dead reference.
   assert.ok(!has(r.errors, /prose names 'ADR-broken'/), 'must not blame the referrer');
+});
+
+test('the short-circuit return still carries every channel', () => {
+  // Two return statements build a Corpus. A consumer that reads `corpus.info`
+  // must not get `undefined` from the one taken on a parse failure.
+  const r = run([{ id: 'ADR-broken', raw: 'nope\n' }]);
+  assert.deepEqual(r.info, []);
 });
 
 test('the skipped-checks warning counts parse failures, not corpus findings', () => {

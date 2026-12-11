@@ -98,7 +98,8 @@ What the CLI reports, ingest acts on:
 | CLI result | ingest |
 |---|---|
 | parse errors (`exit 1`) | refuses to write; exits 2 with the findings — a partial index is drift |
-| warnings (policy gaps, oversized sections, uncovered taxonomy terms) | printed, then indexed anyway; taking retrieval offline over a missing `reviewed_at` is worse than the gap. Spec-repo CI (`sdd validate --strict`) is the gate |
+| warnings (policy gaps, oversized sections, undeclared prose mentions) | printed, then indexed anyway; taking retrieval offline over a missing `reviewed_at` is worse than the gap. Spec-repo CI (`sdd validate --strict`) is the gate |
+| info (taxonomy terms with no spec at all) | ignored — a corpus-level checklist, never a defect in any spec, and never a gate even under `sdd validate --strict`: it names work nobody has started, which no MR can be asked to clear |
 | no specs yet, `specs/` present | clean no-op, exit 0 — a freshly scaffolded spec repo has not done anything wrong |
 | no `specs/` or no `taxonomy.yml` (`exit 2`) | fatal; that repo is malformed, not empty |
 
